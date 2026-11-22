@@ -9,16 +9,12 @@ import {languageName, channelLayout} from './track_info'
 import {parseGst} from './playback_info'
 import Platform from '../../core/platform'
 import Storage from '../../core/storage/storage'
+import CustomConfig from '../../custom/config'
 
-/**
- * Выбор аудиодорожки при воспроизведении торрента через транскодирование TorrServer (gstreamer).
- * HLS-поток после транскодирования содержит одну аудиодорожку, поэтому список берём из файла:
- *  - GET /gst/{hash}/probe?index=N  - дорожки файла
- * Дорожка задаётся параметром &audio=I в адресе потока (I - номер среди аудиодорожек, с 0).
- * При выборе адрес меняется и перезапускается только видео (как при смене качества), позиция сохраняется.
- */
+const EXTERNAL_BASE = 1000
 
 let probe_net = new Reguest()
+let audio_net = new Reguest()
 let active    = false
 let session   = 0
 let transition = null
@@ -37,10 +33,6 @@ function init(){
     })
 }
 
-/**
- * Список дорожек в панели задан этим модулем: дорожки из видео его не перезаписывают
- * @returns {boolean}
- */
 function isActive(){
     return active
 }
@@ -55,9 +47,6 @@ function currentAudio(url){
     return m ? parseInt(m[1]) : 0
 }
 
-/**
- * Адрес потока с нужной дорожкой: параметр audio заменяется или добавляется
- */
 function withAudio(url, index){
     url = String(url || '')
 
@@ -68,10 +57,12 @@ function withAudio(url, index){
 
 function seekCancel(){
     revision++
+
     if(transition){
         Video.listener.remove('loadeddata', transition.loaded)
         clearTimeout(transition.timer)
     }
+
     transition = null
 }
 
@@ -81,6 +72,7 @@ function stop(){
     active = false
 
     probe_net.clear()
+    audio_net.clear()
 
     seekCancel()
 }
@@ -93,13 +85,11 @@ function trackLabel(tr){
     return parts.filter(Boolean).join(' · ')
 }
 
-/**
- * Перезапустить видео с другой дорожкой и вернуться на прежнее место
- */
 function switchAudio(data, index){
     let video = Video.video()
-    if(!video) return
-    // A second selection must reuse the original position, not the new source's temporary zero.
+
+    if(!video || String(video.tagName || video.nodeName || '').toUpperCase() !== 'VIDEO') return
+
     let previous = transition
     let state = {
         time: previous ? previous.time : Math.max(0, Number(video.currentTime) || 0),
@@ -109,38 +99,54 @@ function switchAudio(data, index){
     }
 
     seekCancel()
+
     let mine = revision
     let playerSession = session
     const current = ()=>mine === revision && playerSession === session && Player.playdata() === data
+
     data.url = withAudio(data.url, index)
+
     state.loaded = ()=>{
         if(!current()) return
+
         if(state.time > 0) Video.to(state.time)
         if(!current()) return
+
         if(state.paused) Video.pause('audio_switch')
         if(!current()) return
+
         Video.subsview(state.subtitles)
+
         if(current()){
             clearTimeout(state.timer)
             Video.listener.remove('loadeddata', state.loaded)
             transition = null
         }
     }
+
     transition = state
+
     Video.listener.follow('loadeddata', state.loaded)
+
     state.timer = setTimeout(()=>{
         if(!current()) return
+
         Video.listener.remove('loadeddata', state.loaded)
         transition = null
     }, 65000)
-    // Retain the element and its native subtitle/ASS bindings, not just its timestamp.
+
     switching = true
+
     try{
         Video.destroy(true, true)
+
         if(!current()) return
+
         Video.subsview(state.subtitles)
         Video.url(Torserver.toPlayUrl(data.url), true, current, {
-            paused: state.paused, subtitlesVisible: state.subtitles, subtitleIndex: state.subtitleIndex
+            paused: state.paused,
+            subtitlesVisible: state.subtitles,
+            subtitleIndex: state.subtitleIndex
         })
     }
     catch(error){
@@ -152,11 +158,69 @@ function switchAudio(data, index){
     finally{switching = false}
 }
 
+function escapeText(value){
+    return String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+}
+
+function externalItem(track){
+    let lang  = track.lang && track.lang !== 'und' ? languageName(track.lang, Lang.translate, '') : ''
+    let title = String(track.title || track.name || '').replace(/\.[a-z0-9]{2,4}$/i, '')
+
+    return {
+        language: escapeText(lang),
+        name: '[ext]',
+        label: escapeText(lang ? '[ext] ' + title : title),
+        extra: {fourCC: escapeText(String(track.format || '').toUpperCase())}
+    }
+}
+
+function show(data, embedded, external, mine){
+    let items = embedded.map((tr, index)=>({
+        audio: index,
+        fields: {
+            language: tr.lang ? languageName(tr.lang, Lang.translate, '') : '',
+            label: trackLabel(tr)
+        }
+    }))
+
+    if(!items.length && external.length) items.push({audio: 0, fields: {language: '', name: Lang.translate('player_audio_original'), label: ''}})
+
+    external.forEach((track, position)=>{
+        items.push({audio: EXTERNAL_BASE + position, fields: externalItem(track)})
+    })
+
+    if(items.length < 2) return
+
+    let selected = currentAudio(data.url)
+
+    if(!items.some(item=>item.audio == selected)) selected = items[0].audio
+
+    let tracks = items.map((item)=>{
+        let track = Object.assign({selected: item.audio == selected, ignore_translate: true}, item.fields)
+
+        Object.defineProperty(track, 'enabled', {
+            set: (v)=>{
+                if(!v || item.audio == selected || mine !== session || Player.playdata() !== data) return
+
+                selected = item.audio
+
+                switchAudio(data, item.audio)
+            },
+            get: ()=> item.audio == selected
+        })
+
+        return track
+    })
+
+    active = true
+
+    Panel.setTracks(tracks)
+}
+
 function start(data){
     stop()
 
     if(!isGst(data) || data.voiceovers || !Torserver.url()) return
-    // AVPlay OBJECT wrappers have a different close/open/pause contract; retain their existing track path.
     if((Platform.is('tizen') && Storage.field('player') === 'tizen') ||
        (Platform.is('orsay') && Storage.field('player') === 'orsay')) return
 
@@ -164,53 +228,57 @@ function start(data){
 
     if(id < 0) return
 
-    let mine = session
+    let mine     = session
+    let embedded = null
+    let external = CustomConfig.externalTorrentAudioEnabled ? null : []
+
+    let ready = ()=>{
+        if(mine !== session || embedded === null || external === null) return
+
+        show(data, embedded, external, mine)
+    }
 
     probe_net.timeout(8000)
 
     probe_net.silent(Torserver.url() + '/gst/' + encodeURIComponent(data.torrent_hash) + '/probe?index=' + id, (json)=>{
-        if(mine !== session) return
+        if(mine !== session || Player.playdata() !== data) return
+
         const video = Video.video()
+
         if(!video || String(video.tagName || video.nodeName || '').toUpperCase() !== 'VIDEO') return
 
         let probe
-        try{probe = parseGst(json)}catch(error){return}
-        let audio = probe ? probe.tracks.filter(tr=>tr.type == 'audio') : []
 
-        if(audio.length < 2) return
+        try{probe = parseGst(json)}catch(error){probe = null}
 
-        let selected = currentAudio(data.url)
+        embedded = probe ? probe.tracks.filter(tr=>tr.type == 'audio') : []
 
-        if(!audio[selected]) selected = 0
+        ready()
+    }, ()=>{
+        if(mine !== session) return
 
-        // onSelect у пункта не задаём: Select вызвал бы его вместо обработчика панели (отметка и возврат фокуса).
-        // Панель включает дорожку через enabled = true, как у HLS-дорожек (video/hls.js)
-        let tracks = audio.map((tr, index)=>{
-            let item = {
-                language: tr.lang ? languageName(tr.lang, Lang.translate, '') : '',
-                label: trackLabel(tr),
-                selected: index == selected,
-                ignore_translate: true
-            }
+        embedded = []
 
-            Object.defineProperty(item, 'enabled', {
-                set: (v)=>{
-                    if(!v || index == selected || mine !== session) return
+        ready()
+    }, false, {dataType: 'json'})
 
-                    selected = index
+    if(!CustomConfig.externalTorrentAudioEnabled) return
 
-                    switchAudio(data, index)
-                },
-                get: ()=> index == selected
-            })
+    audio_net.timeout(20000)
 
-            return item
-        })
+    audio_net.silent(Torserver.url() + '/audio/' + encodeURIComponent(data.torrent_hash) + '/' + id, (json)=>{
+        if(mine !== session || Player.playdata() !== data) return
 
-        active = true
+        external = Array.isArray(json) ? json.filter(Boolean) : []
 
-        Panel.setTracks(tracks)
-    }, false, false, {dataType: 'json'})
+        ready()
+    }, ()=>{
+        if(mine !== session) return
+
+        external = []
+
+        ready()
+    }, false, {dataType: 'json'})
 }
 
 export default {

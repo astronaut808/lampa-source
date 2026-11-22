@@ -5,6 +5,7 @@ import Reguest from '../../utils/reguest'
 import Arrays from '../../utils/arrays'
 import Storage from '../storage/storage'
 import Modal from './modal'
+import CustomConfig from '../../custom/config'
 
 let network = new Reguest()
 
@@ -35,26 +36,49 @@ function load(path, params = {}, post = false, request = network){
     })
 }
 
-function persons(secuses, error){
+function persons(success, error){
     if(Permit.access && !window.lampa_settings.disable_features.persons){
         load('person/list').then((data)=>{
             Storage.set('person_subscribes_id', data.results.map(a=>a.person_id))
 
-            if(secuses) secuses(data.results)
+            if(success) success(data.results)
         }).catch(error ? error : ()=>{})
     }
     else if(error) error({decode_code: 403})
 }
 
-function user(secuses, error){
+function user(success, error){
     if(Permit.access){
-        load('users/get?device_name=' + decodeURIComponent(Storage.get('device_name'))).then((data)=>{
+        let token = Permit.token
+        let profile = Permit.account.profile.id
+
+        // token_update=1 — Lampa умеет заменить старый токен (вход до появления сессий в CUB) на новый, привязанный к сессии устройства
+        load('users/get?device_name=' + decodeURIComponent(Storage.get('device_name')) + '&token_update=1').then((data)=>{
+            if(Permit.token !== token || Permit.account.profile.id !== profile) return
+
+            // за время запроса могли выйти или сменить аккаунт — тогда новый токен не нужен
+            if(data.token_update && Permit.token === token){
+                let account = Permit.account
+
+                account.token = data.token_update
+
+                Storage.set('account', account, true)
+            }
+
             Storage.set('account_user', JSON.stringify(data.user))
 
-            if(secuses) secuses(data.user)
+            if(success) success(data.user)
         }).catch(error ? error : ()=>{})
     }
     else if(error) error({decode_code: 403})
+}
+
+/**
+ * Выход: завершить сессию этого устройства в CUB, иначе после нового входа в кабинете остаётся её копия.
+ * Вызывать до очистки аккаунта — токен берётся в момент вызова. Ошибка сети не мешает выходу
+ */
+function logout(){
+    load('users/logout', {}, {}).catch(()=>{})
 }
 
 function plugins(call){
@@ -86,7 +110,8 @@ function pluginToggle(plugin, status){
 
 function notices(call){
     if(Permit.access){
-        load('notice/all', {
+        // советы друзей CUB отдаёт только тем, кто их понимает (NoticeCub.friendRecommend)
+        load('notice/all' + (CustomConfig.cubFriendsEnabled && !window.lampa_settings.disable_features.friends ? '?with=friend_recommend' : ''), {
             cache: 1000 * 60 * 10
         }).then((result)=>{
             if(result.secuses){
@@ -102,7 +127,7 @@ function notices(call){
     else call([])
 }
 
-function subscribes(params = {}, secuses, error){
+function subscribes(params = {}, success, error){
     if(Permit.access){
         load('notifications/all').then((result)=>{
             if(params.to_card_subscribe){
@@ -117,12 +142,12 @@ function subscribes(params = {}, secuses, error){
                     cards.push(card)
                 })
 
-                secuses({
+                success({
                     results: cards
                 })
             }
             else{
-                secuses({
+                success({
                     results: result.notifications.map(r=> Arrays.decodeJson(r.card,{}))
                 })
             }
@@ -149,11 +174,11 @@ function subscribeToTranslation(params = {}, call, error){
 /**
  * История просмотров CUB (watch_history), сгруппированная сервером: group 'card' — одна запись на карточку (все серии, последняя серия, число дней),
  * 'day' — карточка за день (серии за день, число просмотров). Старая история (закладка history) работает как раньше, эта — только с сервера
- * @param {{page:integer, filter:string, group:string}} params - filter: '' | 'movie' | 'tv', group: 'card' | 'day' (по умолчанию)
- * @param {function} secuses - {results: [card + card.watch_history], page, total_pages, total}
+ * @param {{page:integer, filter:string, group:string, friend_id:integer}} params - filter: '' | 'movie' | 'tv', group: 'card' | 'day' (по умолчанию), friend_id — история друга
+ * @param {function} success - {results: [card + card.watch_history], page, total_pages, total}
  * @param {function} error
  */
-function watchHistory(params = {}, secuses, error, request){
+function watchHistory(params = {}, success, error, request){
     if(Permit.access){
         let page = params.page || 1
         let type = params.filter == 'movie' || params.filter == 'tv' ? '&type=' + params.filter : ''
@@ -161,7 +186,10 @@ function watchHistory(params = {}, secuses, error, request){
         // группы считает сервер по часовому поясу устройства
         let group = '&group=' + (params.group == 'card' ? 'card' : 'day') + '&tz=' + new Date().getTimezoneOffset()
 
-        load('history/list?page=' + page + type + group, {}, false, request).then((result)=>{
+        // friend_id — история друга (friends/history, тот же формат)
+        let path = params.friend_id ? 'friends/history?friend_id=' + parseInt(params.friend_id) + '&page=' : 'history/list?page='
+
+        load(path + page + type + group, {}, false, request).then((result)=>{
             let results = (result.history || []).map(item=>{
                 let card = Arrays.clone(item.card || {})
 
@@ -182,7 +210,7 @@ function watchHistory(params = {}, secuses, error, request){
                 return card
             }).filter(card=>card.id)
 
-            secuses({
+            success({
                 results,
                 page: result.page,
                 total_pages: result.total_pages,
@@ -196,13 +224,13 @@ function watchHistory(params = {}, secuses, error, request){
 /**
  * Все просмотры одной карточки (до 1000, новые первыми) — для «Истории по дням»
  * @param {string} card_id - tv_1399 / movie_603
- * @param {function} secuses - [{id, season, episode, watched_at, source}]
+ * @param {function} success - [{id, season, episode, watched_at, source}]
  * @param {function} error
  */
-function watchHistoryCard(card_id, secuses, error, request){
+function watchHistoryCard(card_id, success, error, request){
     if(Permit.access){
         load('history/card?card_id=' + encodeURIComponent(card_id), {}, false, request).then((result)=>{
-            secuses(result.history || [])
+            success(result.history || [])
         }).catch(error ? error : ()=>{})
     }
     else if(error) error({decode_code: 403})
@@ -214,6 +242,7 @@ export default {
     watchHistoryCard,
     load,
     user,
+    logout,
     persons,
     plugins,
     pluginToggle,

@@ -12,7 +12,7 @@ describe('CUB API request isolation', ()=>{
             Permit,Arrays,Utils:{protocol:()=> 'http://'},Manifest:{cub_domain:'cub.example'},
             Reguest:class {constructor(){return shared}}, Date
         })
-        return {api,shared,scoped}
+        return {api,shared,scoped,Permit}
     }
     it('uses a scoped history request without changing account synchronization transport', async()=>{
         const s=setup(), result=vi.fn(), failure=vi.fn()
@@ -37,6 +37,41 @@ describe('CUB API request isolation', ()=>{
         s.shared.silent.mock.calls[0][1]({history:[]})
         await Promise.resolve()
         expect(done).toHaveBeenCalledWith([])
+    })
+    it('retains scoped transport for the new friend-history route', ()=>{
+        const s=setup()
+        s.api.watchHistory({friend_id:12,page:2},vi.fn(),vi.fn(),s.scoped)
+        expect(s.scoped.silent.mock.calls[0][0]).toContain('/api/friends/history?friend_id=12&page=2')
+        expect(s.shared.silent).not.toHaveBeenCalled()
+    })
+    it.each(['logout','profile','account'])('ignores user/token refresh arriving after %s', async change=>{
+        const s=setup(),done=vi.fn(),writes=vi.fn()
+        const Storage={get:()=> 'fixture',set:writes}
+        const api=loadBrowserModule('src/core/account/api.js',{
+            Permit:s.Permit,Arrays,Utils:{protocol:()=> 'http://'},Manifest:{cub_domain:'cub.example'},Storage,
+            Reguest:class{constructor(){return s.shared}}
+        })
+        api.user(done)
+        if(change==='logout')s.Permit.token=''
+        if(change==='profile')s.Permit.account.profile.id=8
+        if(change==='account')s.Permit.token='other-token'
+        s.shared.silent.mock.calls[0][1]({token_update:'new-token',user:{name:'Old user'}})
+        await Promise.resolve()
+        expect(writes).not.toHaveBeenCalled()
+        expect(done).not.toHaveBeenCalled()
+    })
+    it('accepts current-user refresh and token migration without changing profile', async()=>{
+        const s=setup(),done=vi.fn(),writes=vi.fn()
+        const api=loadBrowserModule('src/core/account/api.js',{
+            Permit:s.Permit,Arrays,Utils:{protocol:()=> 'http://'},Manifest:{cub_domain:'cub.example'},
+            Storage:{get:()=> 'fixture',set:writes},Reguest:class{constructor(){return s.shared}}
+        })
+        api.user(done)
+        s.shared.silent.mock.calls[0][1]({token_update:'new-token',user:{name:'Current user'}})
+        await Promise.resolve()
+        expect(s.Permit.account.token).toBe('new-token')
+        expect(writes).toHaveBeenCalledWith('account',expect.objectContaining({token:'new-token'}),true)
+        expect(done).toHaveBeenCalledWith({name:'Current user'})
     })
 })
 

@@ -14,7 +14,7 @@ import Storage from '../../core/storage/storage'
 import Permit from '../../core/account/permit'
 import ContentPolicy from '../../custom/content_policy'
 
-class Descriptiopn extends Emit{
+class Description extends Emit{
     constructor(data) {
         super()
 
@@ -219,4 +219,4 @@ class Descriptiopn extends Emit{
     }
 }
 
-export default Descriptiopn
+export default Description

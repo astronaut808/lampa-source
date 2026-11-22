@@ -47,12 +47,25 @@ let normalization
 let hls_subs_cues         = {}
 let hls_subs_active_track = -1
 
+let suspended   = null
+let restoring   = false
+let reattached  = false
+let restoreOperation = null
+
 let click_nums = 0
 let click_timer
 let pause_timer
 
 function diagnostic(channel, data){
     listener.send('astronaut:' + channel, data || {})
+}
+
+function cancelRestore(){
+    if(!restoreOperation) return
+    clearTimeout(restoreOperation.guard)
+    if(restoreOperation.video && restoreOperation.video.removeEventListener) restoreOperation.video.removeEventListener('seeked', restoreOperation.done)
+    restoreOperation = null
+    restoring = false
 }
 
 
@@ -250,7 +263,7 @@ function bind(){
 
     // сколько прошло
     video.addEventListener('timeupdate', function() {
-        if(rewind_position == 0 && !video.rewind) listener.send('timeupdate', {duration: video.duration, current: video.currentTime})
+        if(rewind_position == 0 && !video.rewind && !restoring && !suspended) listener.send('timeupdate', {duration: video.duration, current: video.currentTime})
 
         listener.send('videosize',{width: video.videoWidth, height: video.videoHeight})
 
@@ -263,6 +276,17 @@ function bind(){
 
     //получены первые данные
     video.addEventListener('loadeddata', function (e) {
+        // то же видео подключено заново после suspend: дорожки, сабы и качество уже настроены
+        if(reattached){
+            reattached = false
+
+            listener.send('videosize',{width: video.videoWidth, height: video.videoHeight})
+
+            scale()
+
+            return
+        }
+
         Segments.adjust(video.duration)
         if(sourcePlayback && sourcePlayback.paused) loader(false)
 
@@ -603,6 +627,7 @@ function loader(status){
  function url(src, change_quality, isCurrent, playbackState){
     const current = ()=>!isCurrent || isCurrent()
     if(!current()) return
+    cancelRestore()
     sourceGeneration++
     const generation = sourceGeneration
     sourcePlayback = playbackState ? {...playbackState} : null
@@ -715,6 +740,7 @@ function load(src){
  */
 function play(reason) {
     try {
+        if(restoreOperation && reason !== 'source_load') restoreOperation.pauseOnDone = false
         if(sourcePlayback && sourcePlayback.paused && (reason === 'source_load' || reason === 'seek')) return
         if(sourcePlayback) sourcePlayback.paused = false
         const generation = sourceGeneration
@@ -811,7 +837,7 @@ function rewindEnd(immediately){
 
         play('rewind')
 
-        WebOSManager.rewinded()
+        WebOSManager.rewound()
     },immediately ? 0 : 1000)
 }
 
@@ -966,8 +992,13 @@ function volume(vol){
  */
 function destroy(savemeta, keepPip){
     sourceGeneration++
+    cancelRestore()
 
     subsview(false)
+
+    suspended  = null
+    restoring  = false
+    reattached = false
 
     need_scale = false
 
@@ -977,12 +1008,12 @@ function destroy(savemeta, keepPip){
 
     clearTimeout(click_timer)
 
-    let hls_destoyed  = HlsStream.destroy()
-    let dash_destoyed = DashStream.destroy()
+    let hls_destroyed  = HlsStream.destroy()
+    let dash_destroyed = DashStream.destroy()
 
     if(!keepPip) exitFromPIP()
 
-    if(video && !keepPip && !(hls_destoyed || dash_destoyed)){
+    if(video && !keepPip && !(hls_destroyed || dash_destroyed)){
         if(video.destroy) video.destroy()
         else{
             video.removeAttribute('src')
@@ -1004,6 +1035,73 @@ function destroy(savemeta, keepPip){
     listener.send('destroy', {savemeta})
 }
 
+/**
+ * Освободить видео, пока оно стоит на паузе под скринсейвером.
+ * На слабых ТВ (Android WebView) поставленное на паузу видео под заставкой
+ * через несколько минут застревает при продолжении (bufferNudgeOnStall, 1-3 кадра/с),
+ * поэтому отцепляем его от hls.js и подключаем заново после заставки.
+ * Только для hls.js, видео должно стоять на паузе.
+ * @returns {boolean} освободили или нет
+ */
+function suspend(){
+    if(suspended || !video || video.destroy || !video.paused || WebOSManager.isActive()) return false
+
+    let time = video.currentTime
+
+    if(!time || !HlsStream.detach()) return false
+
+    suspended = {time}
+
+    paused.addClass('hide')
+
+    console.log('Player','suspended at', time)
+
+    return true
+}
+
+/**
+ * Вернуть видео после suspend, на той же позиции и на паузе
+ */
+function resume(){
+    if(!suspended) return
+
+    let time = suspended.time
+    let generation = sourceGeneration
+    let suspendedVideo = video
+
+    suspended  = null
+    restoring  = true
+    reattached = true
+
+    // после attach позиция 0, hls.js сам перематывает на time, ждем этой перемотки
+    let done = ()=>{
+        let operation = restoreOperation
+        if(!operation || operation.video !== suspendedVideo || operation.generation !== generation) return
+        cancelRestore()
+
+        loader(false)
+
+        if(operation.pauseOnDone && !suspendedVideo.paused) suspendedVideo.pause()
+
+        console.log('Player','resumed at', suspendedVideo.currentTime)
+    }
+    restoreOperation = {video: suspendedVideo, generation, done, guard: null, pauseOnDone: true}
+    suspendedVideo.addEventListener('seeked', done)
+    restoreOperation.guard = setTimeout(done, 20000)
+
+    loader(true)
+
+    if(!HlsStream.attach(video, time)){
+        reattached = false
+
+        done()
+
+        return
+    }
+
+    console.log('Player','resuming at', time)
+}
+
 function render(){
     return html
 }
@@ -1022,6 +1120,8 @@ export default {
     speed,
     subsview,
     to,
+    suspend,
+    resume,
     video: ()=> video,
     normalization: ()=> normalization,
     saveParams,

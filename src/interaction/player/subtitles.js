@@ -17,6 +17,7 @@ let custom_subtitles
 let torserver_subs
 let torserver_token = 0
 let active_sub
+let keep_off = false
 let current_hash = ''
 let memo = null
 let pending_memo = null
@@ -249,6 +250,13 @@ function pickSubtitle(subs){
 
             return
         }
+    }
+
+    // субтитры были выключены до пересоздания видеоэлемента: автовыбор по настройкам не включает их снова
+    if(keep_off){
+        keep_off = false
+
+        return
     }
 
     if(!Storage.field('subtitles_start')) return

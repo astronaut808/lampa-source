@@ -58,6 +58,7 @@ describe('safe startup profile', () => {
         const config = generateRuntimeConfig()
 
         expect(config).toContain('cubTelemetryEnabled: false')
+        for(const key of ['cubFriendsEnabled','cubPresenceEnabled','externalTorrentAudioEnabled','playerSuspendOnScreensaverEnabled']) expect(config).toContain(key + ': false')
         expect(config).toContain('builtinAdsEnabled: false')
         expect(config).toContain('shotsEnabled: false')
         expect(config).toContain('seasonalEventsEnabled: false')
@@ -74,6 +75,10 @@ describe('safe startup profile', () => {
     it('can restore optional runtime features without rebuilding', () => {
         const config = generateRuntimeConfig({
             LAMPA_CUB_TELEMETRY_ENABLED: 'true',
+            LAMPA_CUB_FRIENDS_ENABLED: 'true',
+            LAMPA_CUB_PRESENCE_ENABLED: 'true',
+            LAMPA_EXTERNAL_TORRENT_AUDIO_ENABLED: 'true',
+            LAMPA_PLAYER_SUSPEND_ON_SCREENSAVER_ENABLED: 'true',
             LAMPA_BUILTIN_ADS_ENABLED: '1',
             LAMPA_SHOTS_ENABLED: 'on',
             LAMPA_SEASONAL_EVENTS_ENABLED: 'true',
@@ -88,6 +93,7 @@ describe('safe startup profile', () => {
         })
 
         expect(config).toContain('cubTelemetryEnabled: true')
+        for(const key of ['cubFriendsEnabled','cubPresenceEnabled','externalTorrentAudioEnabled','playerSuspendOnScreensaverEnabled']) expect(config).toContain(key + ': true')
         expect(config).toContain('builtinAdsEnabled: true')
         expect(config).toContain('shotsEnabled: true')
         expect(config).toContain('seasonalEventsEnabled: true')

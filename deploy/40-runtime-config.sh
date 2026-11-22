@@ -12,6 +12,10 @@ as_boolean() {
 }
 
 cub_telemetry_enabled="$(as_boolean "${LAMPA_CUB_TELEMETRY_ENABLED:-false}")"
+cub_friends_enabled="$(as_boolean "${LAMPA_CUB_FRIENDS_ENABLED:-false}")"
+cub_presence_enabled="$(as_boolean "${LAMPA_CUB_PRESENCE_ENABLED:-false}")"
+external_torrent_audio_enabled="$(as_boolean "${LAMPA_EXTERNAL_TORRENT_AUDIO_ENABLED:-false}")"
+player_suspend_on_screensaver_enabled="$(as_boolean "${LAMPA_PLAYER_SUSPEND_ON_SCREENSAVER_ENABLED:-false}")"
 builtin_ads_enabled="$(as_boolean "${LAMPA_BUILTIN_ADS_ENABLED:-false}")"
 shots_enabled="$(as_boolean "${LAMPA_SHOTS_ENABLED:-false}")"
 seasonal_events_enabled="$(as_boolean "${LAMPA_SEASONAL_EVENTS_ENABLED:-false}")"
@@ -27,6 +31,10 @@ fast_startup_enabled="$(as_boolean "${LAMPA_FAST_STARTUP_ENABLED:-true}")"
 {
     printf 'window.LampaRuntimeConfig = Object.freeze({\n'
     printf '    cubTelemetryEnabled: %s,\n' "$cub_telemetry_enabled"
+    printf '    cubFriendsEnabled: %s,\n' "$cub_friends_enabled"
+    printf '    cubPresenceEnabled: %s,\n' "$cub_presence_enabled"
+    printf '    externalTorrentAudioEnabled: %s,\n' "$external_torrent_audio_enabled"
+    printf '    playerSuspendOnScreensaverEnabled: %s,\n' "$player_suspend_on_screensaver_enabled"
     printf '    builtinAdsEnabled: %s,\n' "$builtin_ads_enabled"
     printf '    shotsEnabled: %s,\n' "$shots_enabled"
     printf '    seasonalEventsEnabled: %s,\n' "$seasonal_events_enabled"

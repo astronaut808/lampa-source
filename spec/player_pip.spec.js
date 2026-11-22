@@ -95,6 +95,7 @@ function setup({engine = 'native', normalization = false, gst = false, deferredH
     globals.$ = $
     const hls = {
         destroy: vi.fn(()=>engine === 'hls'), destroyParser: vi.fn(), setupAudioTracks: ()=>null, buildLevels: ()=>null,
+        detach: vi.fn(()=>true), attach: vi.fn(()=>true),
         shouldUseProgram: ()=>({use_program: engine === 'hls', hls_native: true}),
         createProgram: vi.fn((src, video, data, callbacks)=>{video.src = src;if(!deferredHls)callbacks.play()}),
         createParser: vi.fn((src,data,callbacks)=>callbacks.load(src)),
@@ -104,7 +105,7 @@ function setup({engine = 'native', normalization = false, gst = false, deferredH
         destroy: vi.fn(()=>engine === 'dash'), audioTracks: ()=>null, currentLevel: ()=>undefined, setupAudioTracks: ()=>null, buildLevels: ()=>null,
         create: vi.fn((src, video)=>{video.src = src})
     }
-    const webos = {setup: vi.fn(), destroy: vi.fn(), audioTracks: ()=>null, handleLoaded: ()=>false}
+    const webos = {setup: vi.fn(), destroy: vi.fn(), isActive: ()=>false, audioTracks: ()=>null, handleLoaded: ()=>false}
     const Video = loadModule('../src/interaction/player/video.js', globals, {
         Template, Storage, Controller, Platform, TV, Player, Tube: tube,
         Subscribe, Normalization, HlsStream: hls, DashStream: dash, WebOSManager: webos,
@@ -571,5 +572,43 @@ describe('PiP episode transitions', ()=>{
         await Promise.resolve()
         expect(s.display.children).toHaveLength(0)
         expect(s.root.attached).toBe(false)
+    })
+})
+
+describe('screensaver restore guards', ()=>{
+    function suspended(){
+        const s = setup({engine: 'hls'})
+        s.start()
+        const video = s.Video.video()
+        video.currentTime = 42
+        s.Video.pause()
+        expect(s.Video.suspend()).toBe(true)
+        s.Video.resume()
+        return {s, video}
+    }
+
+    it('does not pause a replacement source from an old restore timeout', ()=>{
+        const {s} = suspended()
+        s.Video.destroy()
+        s.Video.url('https://test.invalid/replacement.m3u8')
+        const replacement = s.Video.video()
+        replacement.play.mockClear()
+        vi.advanceTimersByTime(20000)
+        expect(replacement.pause).not.toHaveBeenCalled()
+    })
+
+    it('does not clobber manual play while a suspended source restores', ()=>{
+        const {s, video} = suspended()
+        s.Video.play('toggle')
+        video.emit('seeked')
+        expect(video.paused).toBe(false)
+        expect(video.pause).toHaveBeenCalledTimes(1)
+    })
+
+    it('restores the ordinary suspended source to paused state', ()=>{
+        const {video} = suspended()
+        video.paused = false
+        video.emit('seeked')
+        expect(video.paused).toBe(true)
     })
 })

@@ -14,10 +14,12 @@ let sdk2_try    = 0
 let sdk3_try    = 0
 
 function loadSDK(api){
+    if(!shouldInitializeBuiltinAds()) return Promise.reject(new Error('Builtin ads disabled'))
     return api == 3 ? loadSDK3() : loadSDK2()
 }
 
 function loadSDK2(){
+    if(!shouldInitializeBuiltinAds()) return Promise.reject(new Error('Builtin ads disabled'))
     return new Promise((resolve, reject) => {
         if(window.VASTPlayer){
             return resolve()
@@ -34,6 +36,7 @@ function loadSDK2(){
 }
 
 function loadSDK3(){
+    if(!shouldInitializeBuiltinAds()) return Promise.reject(new Error('Builtin ads disabled'))
     return new Promise((resolve, reject) => {
         if(window.google && window.google.ima){
             return resolve()
@@ -50,6 +53,7 @@ function loadSDK3(){
 }
 
 function buildUrl(url){
+    if(!shouldInitializeBuiltinAds()) return ''
     let movie        = Storage.get('activity', '{}').movie
     let movie_genres = []
     let movie_id     = movie ? movie.id : 0
@@ -81,6 +85,18 @@ function buildUrl(url){
 }
 
 function getGuid() {
+    if(!shouldInitializeBuiltinAds()) return ''
+    try {
+        if (typeof AndroidJS !== 'undefined' && typeof AndroidJS.getAdvertisingId === 'function') {
+            var id = (AndroidJS.getAdvertisingId() || '') + ''
+
+            if (/^[0-9a-f-]{36}$/i.test(id) && id.indexOf('00000000') !== 0) return id
+        }
+    }
+    catch (e) {
+        console.error('VAST', 'Error getting Advertising ID:', e)
+    }
+
     let guid = Storage.get('vast_device_guid', '')
 
     if(!guid || guid.indexOf('00000000') === 0){
@@ -93,6 +109,7 @@ function getGuid() {
 }
 
 function getUid(){
+    if(!shouldInitializeBuiltinAds()) return ''
     let uid = Storage.get('vast_device_uid', '')
 
     if(!uid){

@@ -19,10 +19,14 @@ import Loading from './loading'
 import Request from '../utils/reguest'
 import subsrt from "../utils/subsrt/subsrt";
 import Keypad from '../core/keypad'
+import {createEta, preloadDetail} from './media_loading_data'
 
 let SERVER = {}
 
 let timers = {}
+let viewed_listener
+let viewed_revision = 0
+let viewed_pending = false
 
 let callback
 let callback_back
@@ -316,6 +320,7 @@ function preload(data, run){
         let in_flight = false
         let last_preloaded = -1
         let last_progress_at = Date.now()
+        let eta = createEta()
 
         let cleanup = ()=>{
             clearTimeout(checkout)
@@ -368,10 +373,7 @@ function preload(data, run){
 
                 let pb = res.preloaded_bytes || 0,
                     ps = res.preload_size || 0,
-                    sp = res.download_speed ? Utils.bytesToSize(res.download_speed * 8, true) : '0.0',
-                    active_peers = parseInt(res.active_peers || 0),
-                    total_peers = parseInt(res.total_peers || 0)
-                
+                    sp = res.download_speed ? Utils.bytesToSize(res.download_speed * 8, true) : '0.0'
                 let progress = Math.min(100,((pb * 100) / ps ))
 
                 if(progress >= 95 || isNaN(progress)){
@@ -383,11 +385,7 @@ function preload(data, run){
                         last_progress_at = Date.now()
                     }
 
-                    Loading.setProgress(progress, {
-                        speed: sp,
-                        active_peers: active_peers,
-                        total_peers: total_peers
-                    })
+                    Loading.setProgress(progress, preloadDetail(res, sp, eta.push(pb, ps, res.download_speed)))
 
                     schedule()
                 }
@@ -410,8 +408,14 @@ function preload(data, run){
 }
 
 function list(items, params){
+    const revision = ++viewed_revision
+    const hash = SERVER.hash
+    viewed_pending = false
+    document.removeEventListener('visibilitychange', viewed_listener)
+
     let html     = $('<div class="torrent-files"></div>')
     let playlist = []
+    let views    = {}
     let scroll_to_element
     let first_item
 
@@ -549,6 +553,8 @@ function list(items, params){
         if(element.img !== './img/img_broken.svg') element.thumbnail = element.img
 
         item[0].visibility = 'hidden'
+
+        views[element.id] = {view: view, duration: view.duration, server: serverView ? serverView.timecode || 0 : 0}
 
         if(view.percent > 0) scroll_to_element = item
 
@@ -717,7 +723,47 @@ function list(items, params){
 
     Modal.update(html)
 
+    if(Storage.field('torrserver_tracktimecode')){
+        viewed_listener = ()=>{
+            if(!document.hidden) refreshViewed(views, hash, revision)
+        }
+
+        document.addEventListener('visibilitychange', viewed_listener)
+    }
+
     if(scroll_to_element) Controller.collectionFocus(scroll_to_element,Modal.scroll().render())
+}
+
+function refreshViewed(views, hash, revision){
+    if(!Storage.field('torrserver_tracktimecode') || !hash || SERVER.hash !== hash || revision !== viewed_revision || viewed_pending) return
+
+    viewed_pending = true
+
+    Torserver.viewed(hash, (viewed)=>{
+        if(SERVER.hash !== hash || revision !== viewed_revision) return
+        viewed_pending = false
+        if(!Storage.field('torrserver_tracktimecode')) return
+        ;(viewed || []).forEach((sv)=>{
+            let item = views[sv.file_index]
+            let time = sv.timecode || 0
+
+            if(!item || time === item.server) return
+
+            item.server = time
+
+            let view = item.view
+
+            if(!view.duration) view.duration = item.duration
+
+            view.time = time
+
+            if(view.duration > 0) view.percent = Math.min(100, Math.round(view.time / view.duration * 100))
+
+            Timeline.update(view)
+        })
+    }, ()=>{
+        if(revision === viewed_revision) viewed_pending = false
+    })
 }
 
 function autostart(item){
@@ -766,11 +812,15 @@ function back(call){
 }
 
 function close(){
+    viewed_revision++
+    viewed_pending = false
     Torserver.drop(SERVER.hash)
 
     Torserver.clear()
 
     clearInterval(timers.files)
+
+    document.removeEventListener('visibilitychange', viewed_listener)
 
     if(callback_back){
         callback_back()

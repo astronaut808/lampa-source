@@ -5,6 +5,10 @@ const RuntimeConfig = typeof window !== 'undefined' && window.LampaRuntimeConfig
 const CustomConfig = Object.freeze({
     buildName: 'Astronaut Lampa',
     cubTelemetryEnabled: RuntimeConfig.cubTelemetryEnabled === true,
+    cubFriendsEnabled: RuntimeConfig.cubFriendsEnabled === true,
+    cubPresenceEnabled: RuntimeConfig.cubPresenceEnabled === true,
+    externalTorrentAudioEnabled: RuntimeConfig.externalTorrentAudioEnabled === true,
+    playerSuspendOnScreensaverEnabled: RuntimeConfig.playerSuspendOnScreensaverEnabled === true,
     builtinAdsEnabled: RuntimeConfig.builtinAdsEnabled === true,
     shotsEnabled: RuntimeConfig.shotsEnabled === true,
     seasonalEventsEnabled: RuntimeConfig.seasonalEventsEnabled === true,
