@@ -171,7 +171,7 @@ describe('content filtering runtime switch', ()=>{
         expect(full).toContain('Utils.canWatchChildren(TMDB.parsePG(data.movie), Permit.profile.age)')
         expect(results.match(/ContentPolicy.enabled\(\) && Arrays.isArray\(window.lampa_settings.dcma\)/g)).toHaveLength(2)
         expect(read('src/interaction/search/sources.js')).toContain('ContentPolicy.searchAllowed(query, stop_keys, Permit.child)')
-        expect(read('src/components/full/descr.js')).toContain('ContentPolicy.visibleKeywords(key_tags, Keys.adult, Keys.lgbt, Permit.child)')
+        expect(read('src/components/full/descr.js')).toContain('ContentPolicy.visibleKeywords(key_tags, Keys.adult, Keys.lgbt, Permit.child, Keys.adultKeyword)')
     })
 
     it('declares the same reversible container setting in both compose files and the env example', ()=>{

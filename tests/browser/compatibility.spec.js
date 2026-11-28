@@ -3,9 +3,9 @@ const {test, expect} = require('@playwright/test')
 const movie = {id: 101, title: 'Smoke movie', original_title: 'Smoke movie', overview: 'A deterministic test card.',
     media_type: 'movie', release_date: '2020-01-01', vote_average: 7, vote_count: 100,
     poster_path: '/poster.svg', backdrop_path: null, genre_ids: [18], adult: false}
-const forbidden = /\/api\/metric\/|\/api\/extensions\/install|\/api\/ad\/|personal\.lampa|google-analytics\.com|googletagmanager\.com|\/plugin\/(shots|engineer|halloween|black-friday|snow|new-year|womens-day)(?:[/?]|$)/
+const forbidden = /\/api\/metric\/|\/api\/kinopoisk\/list|\/api\/extensions\/install|\/api\/ad\/|personal\.lampa|google-analytics\.com|googletagmanager\.com|\/plugin\/(shots|engineer|halloween|black-friday|snow|new-year|womens-day)(?:[/?]|$)/
 
-async function boot(page, {telemetry = false, presence = false, socket = false, detailsStatus = 200, optionalDelay = 0, detailsDelay = 0} = {}){
+async function boot(page, {telemetry = false, presence = false, socket = false, detailsStatus = 200, optionalDelay = 0, detailsDelay = 0, contentFiltering, adultFlags = {}} = {}){
     const requests = [], errors = [], frames = []
     page.on('request', request=>requests.push(request.url()))
     page.on('pageerror', error=>errors.push(error.message))
@@ -22,8 +22,8 @@ async function boot(page, {telemetry = false, presence = false, socket = false, 
         const url = new URL(route.request().url())
         const local = url.origin === new URL(test.info().project.use.baseURL || process.env.LAMPA_TEST_URL || 'http://127.0.0.1:18090').origin
         const json = (data, status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)})
-        if(local && url.pathname === '/runtime-config.js' && (telemetry || presence)){
-            return route.fulfill({contentType:'application/javascript',body:'window.LampaRuntimeConfig=' + JSON.stringify({cubTelemetryEnabled:telemetry,cubPresenceEnabled:presence,builtinAdsEnabled:false,shotsEnabled:false,seasonalEventsEnabled:false,postPlaybackReactionsEnabled:false})})
+        if(local && url.pathname === '/runtime-config.js' && (telemetry || presence || typeof contentFiltering === 'boolean')){
+            return route.fulfill({contentType:'application/javascript',body:'window.LampaRuntimeConfig=' + JSON.stringify({cubTelemetryEnabled:telemetry,cubPresenceEnabled:presence,builtinAdsEnabled:false,kinopoiskEnabled:false,contentFilteringEnabled:contentFiltering,shotsEnabled:false,seasonalEventsEnabled:false,postPlaybackReactionsEnabled:false})})
         }
         if(local && url.pathname === '/plugins_black_list.json') return json([])
         if(local && url.pathname === '/plugins/modification.js') return route.fulfill({contentType:'application/javascript',body:''})
@@ -34,7 +34,7 @@ async function boot(page, {telemetry = false, presence = false, socket = false, 
                 if(detailsDelay) await new Promise(resolve=>setTimeout(resolve,detailsDelay))
                 if(page.isClosed()) return
                 return json({...movie,id:Number(url.pathname.split('/').pop()),runtime:100,genres:[],production_countries:[],production_companies:[],spoken_languages:[],belongs_to_collection:null,
-                    keywords:{keywords:[]},external_ids:{},images:{backdrops:[],posters:[]}}, detailsStatus)
+                    keywords:{keywords:[]},external_ids:{},images:{backdrops:[],posters:[]},...adultFlags}, detailsStatus)
             }
             if(/\/videos$|\/recommendations$|\/similar$/.test(url.pathname)) return json({results:[]})
             return json({results:[movie],page:1,total_pages:1,total_results:1})
@@ -71,6 +71,21 @@ for(const presence of [false,true]){
         await expect.poll(()=>s.frames.some(frame=>frame.method==='timeline' && frame.time===42)).toBe(true)
         expect(s.frames.some(frame=>frame.method==='check_token')).toBe(true)
         expect(s.frames.some(frame=>frame.method==='watching')).toBe(presence)
+        expect(s.requests.filter(url=>forbidden.test(url))).toEqual([])
+        expect(s.errors).toEqual([])
+    })
+}
+
+for(const filtering of [false,true]){
+    test('adult/softcore posters and backgrounds respect filtering='+filtering,async({page})=>{
+        const s=await boot(page,{contentFiltering:filtering,adultFlags:{adult:true,softcore:true,backdrop_path:'/backdrop.svg'}})
+        await page.locator('.card').first().click()
+        await expect(page.locator('.full-start-new__title')).toHaveText('Smoke movie')
+        await expect(page.locator('.full-start-new__poster .card__filter')).toHaveCount(filtering?1:0)
+        await expect.poll(()=>page.locator('.background').evaluate(node=>node.style.visibility)).toBe(filtering?'hidden':'')
+        await page.evaluate(()=>Lampa.Activity.back())
+        await expect(page.locator('.full-start-new__title')).toHaveCount(0)
+        await expect.poll(()=>page.locator('.background').evaluate(node=>node.style.visibility)).toBe('')
         expect(s.requests.filter(url=>forbidden.test(url))).toEqual([])
         expect(s.errors).toEqual([])
     })

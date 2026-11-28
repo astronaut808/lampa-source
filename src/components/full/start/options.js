@@ -3,17 +3,35 @@ import Select from '../../../interaction/select'
 import Activity from '../../../interaction/activity/activity'
 import Lang from '../../../core/lang'
 import Friends from '../../../core/account/friends'
+import Permit from '../../../core/account/permit'
+import ContentPolicy from '../../../custom/content_policy'
+import Keys from '../../../core/tmdb/keys'
+import TMDB from '../../../core/api/sources/tmdb'
+import Utils from '../../../utils/utils'
+import Storage from '../../../core/storage/storage'
 
 export default {
     onCreate: function(){
         this.html.find('.button--options').on('hover:enter',()=>{
             let options = []
 
-            Lampa.Listener.send('full', {
+            let restricted = Permit.child && (!Utils.canWatchChildren(TMDB.parsePG(this.card), Permit.profile.age) || ContentPolicy.adultCardRestricted(this.card, true, Storage.field('adult_content_view'), Keys.adultKeyword))
+            if(!restricted) Lampa.Listener.send('full', {
                 link: this,
                 type:'options',
                 props: this.props,
                 options
+            })
+
+            // Select invokes item callbacks directly, so recheck after a profile switch.
+            options.forEach((option,index)=>{
+                if(typeof option.onSelect !== 'function') return
+                let select = option.onSelect
+                let card = this.card
+                options[index] = {...option, onSelect: function(...args){
+                    if(Permit.child && (!Utils.canWatchChildren(TMDB.parsePG(card), Permit.profile.age) || ContentPolicy.adultCardRestricted(card, true, Storage.field('adult_content_view'), Keys.adultKeyword))) return
+                    return select.apply(this, args)
+                }}
             })
 
             // Посоветовать друзьям: окно выбора друзей (Friends.recommend), только с аккаунтом и для карточек tmdb / cub

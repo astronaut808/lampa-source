@@ -62,7 +62,7 @@ class Description extends Emit{
         let key_tags = this.card.keywords ? (this.card.keywords.results || this.card.keywords.keywords) : []
 
         if(key_tags.length && key_tags.find){
-            let tags_filter = ContentPolicy.visibleKeywords(key_tags, Keys.adult, Keys.lgbt, Permit.child)
+            let tags_filter = ContentPolicy.visibleKeywords(key_tags, Keys.adult, Keys.lgbt, Permit.child, Keys.adultKeyword)
 
             if(tags_filter.length){
                 tags.append(this.tag(Lang.translate('full_keywords'), tags_filter, (key)=>{
@@ -110,6 +110,7 @@ class Description extends Emit{
 
                                     Controller.toggle('full_descr')
 
+                                    if(Permit.child) return
                                     Storage.set('adult_content_view', true)
 
                                     Lampa.Activity.refresh()
