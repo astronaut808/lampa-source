@@ -8,6 +8,8 @@ import Lang from '../../core/lang'
 import Emit from '../../utils/emit'
 import TMDB from '../../core/api/sources/tmdb'
 import Permit from '../../core/account/permit'
+import ContentPolicy from '../../custom/content_policy'
+import Keys from '../../core/tmdb/keys'
 
 import Options from './start/options'
 import Torrents from './start/torrents'
@@ -33,7 +35,7 @@ class Start extends Emit {
             img: this.card.poster_path ? Api.img(this.card.poster_path, Storage.field('poster_size')).replace(/\/w\d{1,4}/,'/w500') : './img/img_broken.svg'
         })
 
-        Utils.canWatchChildren(TMDB.parsePG(data.movie), Permit.profile.age) && this.use(Torrents)
+        if(Utils.canWatchChildren(TMDB.parsePG(data.movie), Permit.profile.age) && !(Permit.child && ContentPolicy.adultCardRestricted(data.movie, true, Storage.field('adult_content_view'), Keys.adultKeyword))) this.use(Torrents)
 
         this.use(Options)
         this.use(Subscribed)

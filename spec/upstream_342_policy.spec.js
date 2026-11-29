@@ -107,7 +107,7 @@ describe('source selection compatibility', ()=>{
             window: {lampa_settings: {plugins_use: true}}, Platform: {is: n=>android && n === 'android'},
             Storage: {get: ()=>'', set: saved}, Utils: {hash: ()=> 'source'},
             Select: {show}, Lang: {translate: x=>x}, $: x=>x,
-            Controller: {toggle: vi.fn()}, Extensions: {}, ParentalControl: {}
+            Controller: {toggle: vi.fn()}, Extensions: {}, ParentalControl: {},Kinopoisk:{find:()=>null},Permit:{child:false}
         })
         const owner = {html: {find: ()=>collection}, emit: vi.fn()}
         module.onWatch.call(owner, {})

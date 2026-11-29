@@ -23,6 +23,7 @@ import TMDB from '../core/api/sources/tmdb'
 import VPN from '../core/vpn'
 import Keys from '../core/tmdb/keys'
 import ContentPolicy from '../custom/content_policy'
+import AccountListener from '../core/account/listener'
 
 let components = {
     start: Start,
@@ -33,6 +34,19 @@ let components = {
     cards: Cards,
     discuss: Discuss,
     episodes: Episodes
+}
+
+let background_owner = null
+
+function updateBackground(comp){
+    let movie = comp.props.get('movie') || comp.object.card
+    let restricted = movie ? ContentPolicy.adultCardRestricted(movie, Permit.child, Storage.field('adult_content_view'), Keys.adultKeyword) : Boolean(Permit.child)
+    // Dedicated visibility survives Background.resize and pending image/fade callbacks.
+    Background.render()[0].style.visibility = restricted ? 'hidden' : ''
+    $(comp.html).find('.full-start__background, .full--poster').css('visibility', restricted ? 'hidden' : '')
+    let child_block = Permit.child && (!movie || restricted || !Utils.canWatchChildren(TMDB.parsePG(movie), Permit.profile.age))
+    $(comp.html).find('.buttons--container, .button--priority, .button--play').css('visibility', child_block ? 'hidden' : '')
+    if(movie && !restricted) Background.immediately(Utils.cardImgBackgroundBlur(movie))
 }
 
 /**
@@ -55,6 +69,15 @@ function component(object){
             this.rows = ['start', 'description']
             this.card_ready = false
             this.card_destroyed = false
+            let profilePolicy = ()=> Boolean(Permit.child) + ':' + (Permit.child ? Permit.profile.age : '')
+            let profile_policy = profilePolicy()
+            this.card_profile_update = ()=>{
+                if(this.card_destroyed || profile_policy === profilePolicy()) return
+                profile_policy = profilePolicy()
+                if(background_owner === this) updateBackground(this)
+                this.activity.refresh()
+            }
+            AccountListener.follow('profile_check,profile_select', this.card_profile_update)
 
             let card_data = null
             let allow_discuss = false
@@ -147,6 +170,14 @@ function component(object){
                 if(this.card_destroyed) return
                 if(!data.movie) return fail({empty: true})
 
+                // Derived UI flags must not overwrite a shared cached card.
+                data = {...data, movie: {...data.movie}}
+                // Keep the source flag for a later profile switch; adult below is a UI decision.
+                Object.defineProperty(data.movie, 'lampa_adult_original', {value: data.movie.adult === true || data.movie.lampa_adult_original === true})
+                for(let name of ['collection', 'recomend', 'simular']){
+                    if(data[name]) data[name] = {...data[name], results: Array.isArray(data[name].results) ? TMDB.filterAdult(data[name].results).slice() : data[name].results}
+                }
+
                 card_data = data
 
                 // Добавляем в пропсы данные
@@ -175,13 +206,13 @@ function component(object){
                 // Проверяем можно ли показывать полную карточку детям
                 let watch = Utils.canWatchChildren(TMDB.parsePG(data.movie), Permit.profile.age)
 
-                // Ищем по ключевым словам, есть ли в фильме тематика для взрослых
-                let adult_block = key_tags && key_tags.find && key_tags.length ? key_tags.find(key=>Keys.adult.find(word=>key.name.toLowerCase().indexOf(word) >= 0)) : false
+                // Контент для взрослых: флаги TMDB (adult / softcore) или ключевые слова (по целым словам)
+                let adult_block = ContentPolicy.adultCardRestricted(data.movie, Permit.child, Storage.field('adult_content_view'), Keys.adultKeyword)
+                if(Permit.child && adult_block) watch = false
 
-                if(!ContentPolicy.sensitiveContentRestricted(Permit.child) || Storage.field('adult_content_view')) adult_block = false
-
-                // Если фильм помечен как для взрослых, то добавляем это в данные фильма
-                if(adult_block) data.movie.adult = true
+                // Флаг карточки = итог проверки: после согласия на просмотр нет ни предупреждения, ни плашки
+                data.movie.adult = adult_block
+                if(background_owner === this) updateBackground(this)
 
                 allow_discuss = !adult_block
 
@@ -294,7 +325,8 @@ function component(object){
                 // Добавляем фоновую картинку
                 let background = data.movie.backdrop_path ? Api.img(data.movie.backdrop_path,'w1280') : data.movie.background_image ? data.movie.background_image : ''
 
-                if(window.innerWidth > 790 && background && !Storage.field('light_version')){
+                // Для взрослых фон не показываем, пока не подтвержден возраст
+                if(window.innerWidth > 790 && background && !Storage.field('light_version') && !data.movie.adult){
                     Utils.imgLoad(this.html.find('.full-start__background'), background, (img)=>img.addClass('loaded'))
                 }
                 else this.html.find('.full-start__background').remove()
@@ -323,7 +355,7 @@ function component(object){
 
                 this.activity.toggle()
 
-                if(Number.isInteger(object.episode_season) && this.items.length){
+                if(watch && Number.isInteger(object.episode_season) && this.items.length){
                     let season = object.episode_season
                     delete object.episode_season
                     this.items[0].emit('watch', {season})
@@ -338,10 +370,19 @@ function component(object){
             if(!this.tv) this.emit('scroll', 0)
         },
         onStart: function(){
-            this.props.get('movie') && Background.immediately(Utils.cardImgBackgroundBlur(this.props.get('movie')))
+            background_owner = this
+            updateBackground(this)
+        },
+        onPause: function(){
+            if(background_owner !== this) return
+            Background.render()[0].style.visibility = ''
+            background_owner = null
         },
         onDestroy: function(){
             this.card_destroyed = true
+            AccountListener.remove('profile_check', this.card_profile_update)
+            AccountListener.remove('profile_select', this.card_profile_update)
+            this.emit('pause')
         },
         onScroll: function(position){
             let size = this.tv ? Math.min(this.active + this.view, this.rows.length) : this.rows.length
@@ -370,8 +411,10 @@ function component(object){
 
             this.emit('append', item)
 
-            // Отправляем событие, что компонент создан
-            Lampa.Listener.send('full', {
+            // Child profiles must not expose restricted cards to source hooks.
+            let movie = this.props.get('movie')
+            let restricted = Permit.child && (!Utils.canWatchChildren(TMDB.parsePG(movie), Permit.profile.age) || ContentPolicy.adultCardRestricted(movie, true, Storage.field('adult_content_view'), Keys.adultKeyword))
+            if(!restricted) Lampa.Listener.send('full', {
                 link: this,
                 type:'build',
                 props: this.props,

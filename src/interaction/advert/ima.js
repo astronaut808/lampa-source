@@ -94,7 +94,7 @@ function getGuid() {
         }
     }
     catch (e) {
-        console.error('VAST', 'Error getting Advertising ID:', e)
+        console.error('Ad', 'Error getting Advertising ID:', e)
     }
 
     let guid = Storage.get('vast_device_guid', '')

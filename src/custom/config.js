@@ -7,6 +7,7 @@ const CustomConfig = Object.freeze({
     cubTelemetryEnabled: RuntimeConfig.cubTelemetryEnabled === true,
     cubFriendsEnabled: RuntimeConfig.cubFriendsEnabled === true,
     cubPresenceEnabled: RuntimeConfig.cubPresenceEnabled === true,
+    kinopoiskEnabled: RuntimeConfig.kinopoiskEnabled === true,
     externalTorrentAudioEnabled: RuntimeConfig.externalTorrentAudioEnabled === true,
     playerSuspendOnScreensaverEnabled: RuntimeConfig.playerSuspendOnScreensaverEnabled === true,
     builtinAdsEnabled: RuntimeConfig.builtinAdsEnabled === true,

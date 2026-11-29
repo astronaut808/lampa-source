@@ -60,6 +60,7 @@ describe('safe startup profile', () => {
         expect(config).toContain('cubTelemetryEnabled: false')
         for(const key of ['cubFriendsEnabled','cubPresenceEnabled','externalTorrentAudioEnabled','playerSuspendOnScreensaverEnabled']) expect(config).toContain(key + ': false')
         expect(config).toContain('builtinAdsEnabled: false')
+        expect(config).toContain('kinopoiskEnabled: false')
         expect(config).toContain('shotsEnabled: false')
         expect(config).toContain('seasonalEventsEnabled: false')
         expect(config).toContain('postPlaybackReactionsEnabled: false')
@@ -77,6 +78,7 @@ describe('safe startup profile', () => {
             LAMPA_CUB_TELEMETRY_ENABLED: 'true',
             LAMPA_CUB_FRIENDS_ENABLED: 'true',
             LAMPA_CUB_PRESENCE_ENABLED: 'true',
+            LAMPA_KINOPOISK_ENABLED: 'true',
             LAMPA_EXTERNAL_TORRENT_AUDIO_ENABLED: 'true',
             LAMPA_PLAYER_SUSPEND_ON_SCREENSAVER_ENABLED: 'true',
             LAMPA_BUILTIN_ADS_ENABLED: '1',
@@ -95,6 +97,7 @@ describe('safe startup profile', () => {
         expect(config).toContain('cubTelemetryEnabled: true')
         for(const key of ['cubFriendsEnabled','cubPresenceEnabled','externalTorrentAudioEnabled','playerSuspendOnScreensaverEnabled']) expect(config).toContain(key + ': true')
         expect(config).toContain('builtinAdsEnabled: true')
+        expect(config).toContain('kinopoiskEnabled: true')
         expect(config).toContain('shotsEnabled: true')
         expect(config).toContain('seasonalEventsEnabled: true')
         expect(config).toContain('postPlaybackReactionsEnabled: true')

@@ -1,32 +1,41 @@
 import {afterEach, describe, expect, it, vi} from 'vitest'
 import fs from 'node:fs'
 import vm from 'node:vm'
+import {loadBrowserModule} from './helpers/browser_module'
+import Keys from '../src/core/tmdb/keys'
+import Subscribe from '../src/utils/subscribe'
 
 const fullSource = fs.readFileSync(new URL('../src/components/full.js', import.meta.url), 'utf8')
     .replace(/^import .+$/gm, '').replace('export default component', 'globalThis.createCard = component')
 const utilsSource = fs.readFileSync(new URL('../src/utils/utils.js', import.meta.url), 'utf8')
 const ageCheck = utilsSource.slice(utilsSource.indexOf('function canWatchChildren('), utilsSource.indexOf('\nfunction trigger('))
 
-async function cardHarness(enabled, child = false, lgbtList = {}){
+async function cardHarness(enabled, child = false, lgbtList = {}, options = {}){
     vi.resetModules()
     const window = {
         LampaRuntimeConfig: {contentFilteringEnabled: enabled},
         lampa_settings: {dcma: [], lgbt: lgbtList},
-        innerWidth: 700
+        innerWidth: options.width || 700
     }
     vi.stubGlobal('window', window)
     const policy = (await import('../src/custom/content_policy')).default
     const permit = {child, profile: {age: 12}}
-    const api = {full: vi.fn()}
+    const storage = {field:name=>name === 'adult_content_view' && Boolean(options.confirmed)}
+    const realTmdb = loadBrowserModule('src/core/api/sources/tmdb.js', {
+        Reguest:class{}, ContentPolicy:policy, Permit:permit, Storage:storage,
+        Arrays:{isArray:Array.isArray}
+    })
+    const api = {full: vi.fn(),img:path=>path}
     const listener = {send: vi.fn()}
-    const html = {addClass: vi.fn(), prepend: vi.fn(), find: ()=>({remove: vi.fn()})}
-    const activity = {loader: vi.fn(), toggle: vi.fn()}
+    const html = {addClass: vi.fn(), prepend: vi.fn(), css:vi.fn(),find(selector){return {remove:vi.fn(),css:(name,value)=>this.css(selector,name,value)}}}
+    const activity = {loader: vi.fn(), toggle: vi.fn(),refresh:vi.fn()}
     const comp = {
         object: {id: 123, method: 'movie'}, params: {empty: {}}, html, activity, items: [], scroll: {},
         props: {
             data: {},
             set(data){Object.assign(this.data, data)},
-            get(key){return this.data[key]}
+            get(key){return this.data[key]},
+            all(){return this.data}
         },
         use(handlers){this.handlers = handlers},
         emit: vi.fn(function(name, ...args){
@@ -36,17 +45,18 @@ async function cardHarness(enabled, child = false, lgbtList = {}){
         empty: vi.fn()
     }
     const context = {
-        window, ContentPolicy: policy, Permit: permit, Api: api,
+        window, ContentPolicy: policy, Permit: permit, Api: api, Arrays:{isArray:Array.isArray},AccountListener:Subscribe(),
         Lampa: {Listener: listener, Account: {Permit: permit}},
         $: value=>value,
-        Utils: {createInstance: ()=>comp, dcma: ()=>policy.dmcaMatch(window.lampa_settings.dcma, 'movie', 123)},
+        Utils: {createInstance: ()=>comp, dcma: ()=>policy.dmcaMatch(window.lampa_settings.dcma, 'movie', 123),imgLoad:vi.fn(),cardImgBackgroundBlur:movie=>movie.backdrop_path},
         MainModule: {only: vi.fn()}, Platform: {screen: ()=>true},
-        VPN: {is: ()=>true}, Storage: {field: ()=>false},
-        TMDB: {parsePG: movie=>movie.rating || '18+'},
-        Keys: {lgbt: ['lgbt'], adult: ['sex']},
+        VPN: {is: ()=>true}, Storage:storage,
+        TMDB: {...realTmdb,parsePG: movie=>movie.rating || '18+'},
+        Keys,
+        Background:{immediately:vi.fn(),node:{style:{}},render(){return [this.node]}},
         Lang: {translate: key=>key}, Template: {elem: ()=>({})}, Timetable: {update: vi.fn()}
     }
-    for(const name of ['Start', 'Description', 'MetadataChart', 'MetadataTags', 'Persons', 'Discuss', 'Episodes', 'Cards', 'Main']) context[name] = class {}
+    for(const name of ['Start', 'Description', 'MetadataChart', 'MetadataTags', 'Persons', 'Discuss', 'Episodes', 'Cards', 'Main']) context[name] = class {create(){}}
     vm.runInNewContext(ageCheck + '\nglobalThis.ageCheck = canWatchChildren', context)
     context.Utils.canWatchChildren = vi.fn(context.ageCheck)
     vm.runInNewContext(fullSource, context)
@@ -59,6 +69,75 @@ async function cardHarness(enabled, child = false, lgbtList = {}){
 afterEach(()=>vi.unstubAllGlobals())
 
 describe.each([false, true])('full-card callback, content filtering=%s', enabled=>{
+    it.each([false,true])('handles raw adult flags, cache-safe related rows, backgrounds and plugin events: confirmed=%s',async confirmed=>{
+        const {comp,context,success}=await cardHarness(enabled,false,{}, {confirmed,width:1000})
+        const movie=Object.freeze({id:123,title:'Movie',adult:true,softcore:true,backdrop_path:'/backdrop.svg'})
+        const results=Object.freeze([Object.freeze({id:1,adult:true}),Object.freeze({id:2,softcore:true}),Object.freeze({id:3})])
+        const payload=Object.freeze({movie,recomend:Object.freeze({results})})
+        success(payload)
+        const restricted=enabled&&!confirmed
+        expect(comp.object.card.adult).toBe(restricted)
+        expect(movie.adult).toBe(true)
+        expect(payload.movie).toBe(movie)
+        expect(payload.recomend.results).toBe(results)
+        expect(comp.props.get('recomend').results.map(x=>x.id)).toEqual(restricted?[3]:[1,2,3])
+        expect(context.Utils.imgLoad.mock.calls.length).toBe(restricted?0:1)
+        expect(context.Lampa.Listener.send).toHaveBeenCalledWith('full',expect.objectContaining({type:'start'}))
+        expect(context.Lampa.Listener.send).toHaveBeenCalledWith('full',expect.objectContaining({type:'complite'}))
+        expect(comp.activity.loader).toHaveBeenCalledWith(false)
+        comp.emit('start')
+        expect(context.Background.node.style.visibility).toBe(restricted?'hidden':'')
+        expect(comp.html.css).toHaveBeenCalledWith('.full-start__background, .full--poster','visibility',restricted?'hidden':'')
+        comp.emit('pause')
+        expect(context.Background.node.style.visibility).toBe('')
+    })
+
+    it('does not let a saved adult confirmation bypass child protections',async()=>{
+        const {comp,context,success}=await cardHarness(enabled,true,{}, {confirmed:true})
+        success({movie:{id:123,title:'Movie',rating:'6+',adult:true,softcore:true},recomend:{results:[{id:2,adult:true},{id:3}]}})
+        expect(comp.object.card.adult).toBe(true)
+        expect(comp.props.get('recomend').results.map(x=>x.id)).toEqual([3])
+        expect(context.Lampa.Listener.send.mock.calls.some(([name,event])=>name==='full'&&event.type==='start')).toBe(false)
+        comp.emit('createAndAppend','start')
+        expect(context.Lampa.Listener.send.mock.calls.some(([name,event])=>name==='full'&&event.type==='build')).toBe(false)
+    })
+    it('retains raw adult metadata after opt-out for a later child profile',async()=>{
+        const {comp,context,success}=await cardHarness(enabled,false,{}, {confirmed:true})
+        success({movie:{id:123,title:'Movie',rating:'6+',adult:true,backdrop_path:'/adult.svg'}})
+        expect(comp.object.card.adult).toBe(false)
+        context.Permit.child=true
+        comp.emit('start')
+        expect(context.Background.node.style.visibility).toBe('hidden')
+        expect(comp.html.css).toHaveBeenCalledWith('.full-start__background, .full--poster','visibility','hidden')
+        comp.emit('destroy')
+        expect(context.Background.node.style.visibility).toBe('')
+    })
+    it('does not release another card background during delayed Back destruction',async()=>{
+        const {comp,context,success}=await cardHarness(enabled,true)
+        success({movie:{id:123,adult:true}})
+        comp.emit('start')
+        const previous={...comp,card_destroyed:false,props:{get:()=>({id:456,softcore:true})}}
+        previous.emit('start')
+        comp.emit('destroy')
+        expect(context.Background.node.style.visibility).toBe('hidden')
+        previous.emit('pause')
+        expect(context.Background.node.style.visibility).toBe('')
+    })
+    it('refreshes an open card on a late child profile check and releases both subscriptions',async()=>{
+        const {comp,context,success}=await cardHarness(enabled,false,{}, {confirmed:true})
+        success({movie:{id:123,adult:true,rating:'6+'}})
+        comp.emit('start')
+        context.Permit.child=true
+        context.AccountListener.send('profile_check')
+        expect(context.Background.node.style.visibility).toBe('hidden')
+        expect(comp.html.css).toHaveBeenCalledWith('.buttons--container, .button--priority, .button--play','visibility','hidden')
+        expect(comp.activity.refresh).toHaveBeenCalledOnce()
+        context.AccountListener.send('profile_check')
+        expect(comp.activity.refresh).toHaveBeenCalledOnce()
+        comp.emit('destroy')
+        expect(context.AccountListener.has('profile_check',comp.card_profile_update)).toBe(false)
+        expect(context.AccountListener.has('profile_select',comp.card_profile_update)).toBe(false)
+    })
     it.each([
         ['server DMCA flag', {blocked: true}, {}, undefined],
         ['server LGBT flag', {lgbt: 'server'}, {}, 'server'],
