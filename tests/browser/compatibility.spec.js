@@ -91,6 +91,32 @@ for(const filtering of [false,true]){
     })
 }
 
+test('late extension rows use the live catalog order and hidden loaders do not run', async({page})=>{
+    const s=await boot(page)
+    await page.evaluate(()=>{
+        const main = Lampa.Activity.active().activity.component
+        main.items[0].toggle()
+        window.lateFocused = main.items[0]
+        Lampa.Storage.set('content_rows_main_order',{default:{order:['fixture_top','tmdb_now_watch'],hidden:['fixture_hidden']}})
+        window.lateHiddenCalls=0
+        let line = title=>({title,results:[{id:101,title:'Late fixture movie',source:'tmdb',media_type:'movie'}]})
+        Lampa.ContentRows.add({name:'fixture_hidden',title:'Hidden row',screen:'main',index:0,call:()=>done=>{
+            window.lateHiddenCalls++
+            done(line('Hidden fixture'))
+        }})
+        Lampa.ContentRows.add({name:'fixture_top',title:'Late row',screen:'main',index:0,call:()=>done=>done(Object.freeze(line('Late fixture')))})
+    })
+    await expect(page.locator('.card__title').filter({hasText:'Late fixture movie'})).toHaveCount(1)
+    await expect(page.locator('.card__title').first()).toHaveText('Late fixture movie')
+    expect(await page.evaluate(()=>window.lateHiddenCalls)).toBe(0)
+    expect(await page.evaluate(()=>{
+        let main=Lampa.Activity.active().activity.component
+        return main.items[main.active] === window.lateFocused && Lampa.Controller.own(window.lateFocused)
+    })).toBe(true)
+    expect(s.errors).toEqual([])
+    expect(s.requests.filter(url=>forbidden.test(url))).toEqual([])
+})
+
 test('catalog, card and Back work while optional enrichment is delayed', async({page})=>{
     const s = await boot(page,{optionalDelay:2000})
     await page.locator('.card').first().click()

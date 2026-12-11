@@ -276,7 +276,7 @@ function setSubtitles(su){
 
     subs = su
 
-    Html.elem('subs').toggleClass('hide', false)
+    Html.elem('subs').toggleClass('hide', !subs.length)
 }
 
 /**

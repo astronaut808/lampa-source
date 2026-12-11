@@ -55,7 +55,7 @@ export default {
         let add = this.loaded.shift()
 
         if(add && add.length){
-            this.frament = document.createDocumentFragment()
+            this.fragment = document.createDocumentFragment()
 
             add.forEach(this.emit.bind(this, 'createAndAppend'))
 
@@ -63,6 +63,54 @@ export default {
 
             Layer.visible(this.scroll.render(true))
         }
+    },
+
+    /**
+     * Puts lines between the lines already shown: above the first line of a row named in
+     * `after`, or at the end. The focused line stays where it is on the screen.
+     */
+    onInsertLines: function(data, after){
+        if(this.destroyed || !data || !data.length) return
+
+        let index = this.items.findIndex(item=>item.data && after.indexOf(item.data.row_name) >= 0)
+
+        if(index < 0 && this.loaded.length){
+            // These rows are already loaded but not rendered (e.g. scroll animation).
+            let pending = [].concat(...this.loaded)
+            let at = pending.findIndex(item=>item && after.indexOf(item.row_name) >= 0)
+            pending.splice(at < 0 ? pending.length : at, 0, ...data)
+            this.loaded = []
+            for(let i=0;i<pending.length;i+=this.limit_view) this.loaded.push(pending.slice(i,i+this.limit_view))
+            return
+        }
+
+        if(index < 0) index = this.items.length
+
+        let reference = this.items[index]
+        let start     = this.items.length
+
+        this.fragment = document.createDocumentFragment()
+
+        data.forEach(this.emit.bind(this, 'createAndAppend'))
+
+        let added = this.items.splice(start)
+
+        if(!added.length) return
+
+        this.items.splice.apply(this.items, [index, 0].concat(added))
+
+        let node = reference && reference.render(true)
+
+        if(node && node.parentNode) node.parentNode.insertBefore(this.fragment, node)
+        else this.scroll.append(this.fragment)
+
+        if(start && index <= this.active){
+            this.active += added.length
+
+            this.scroll.immediate(this.items[this.active].render(true))
+        }
+
+        Layer.visible(this.scroll.render(true))
     },
 
     onResize: function(){
@@ -90,6 +138,8 @@ export default {
     },
 
     onDestroy: function(){
+        this.destroyed = true
+        this.loaded = []
         Arrays.destroy(this.items)
     }
 }

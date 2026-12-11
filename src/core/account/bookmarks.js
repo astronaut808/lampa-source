@@ -24,6 +24,21 @@ let tracker_data  = {
 }
 
 let update_timer
+let restore_generation = 0
+
+function active(context){
+    if(!context) return true
+
+    return context.active !== false && (typeof context.active != 'function' || context.active()) && Permit.sync && context.token == Permit.token && context.profile == Permit.profile.id && context.generation == restore_generation
+}
+
+function context(){
+    return {
+        token: Permit.token,
+        profile: Permit.profile.id,
+        generation: restore_generation
+    }
+}
 
 let push_queue   = []
 let push_running = false
@@ -81,6 +96,8 @@ function init(){
     })
 
     Storage.listener.follow('change',(e)=>{
+        if(e.name == 'account' || e.name == 'account_use') restore_generation++
+
         if(e.name == 'protocol' || (e.name == 'account_use' && e.value == 'true')) update(()=>{
             Lampa.Listener.send('state:changed', {
                 target: 'favorite',
@@ -90,6 +107,8 @@ function init(){
     })
 
     Listener.follow('profile_select', ()=>{
+        restore_generation++
+
         bookmarks = []
         bookmarks_map = {}
 
@@ -134,14 +153,19 @@ function push(method, type, card){
  * @param {number} version - версия закладок на сервере
  * @return {void}
  */
-function saveToCache(version){
-    Cache.rewriteData('other', 'account_bookmarks_' + Permit.account.profile.id, bookmarks).then(()=>{
+function saveToCache(version, guard){
+    if(!active(guard)) return
+
+    return Cache.rewriteData('other', 'account_bookmarks_' + Permit.account.profile.id, bookmarks).then(()=>{
+        if(!active(guard)) return false
+
         tracker_data.version = version
         tracker_data.time    = Date.now()
 
-        Cache.rewriteData('other', tracker_name, tracker_data).catch((e)=>{})
+        return Cache.rewriteData('other', tracker_name, {...tracker_data}).then(()=>true).catch(()=>false)
     }).catch((e)=>{
         console.log('Account', 'bookmarks cache not saved', e.message)
+        return false
     })
 }
 
@@ -150,34 +174,43 @@ function saveToCache(version){
  * @param {function} call - вызов по окончании
  * @return {void}
  */
-function loadFromCache(call){
-    if(bookmarks.length) return call && call()
+function loadFromCache(call, guard){
+    if(!active(guard)) return call && call(false)
+    if(bookmarks.length) return call && call(true)
 
     Cache.getData('other', 'account_bookmarks_' + Permit.account.profile.id).then((data)=>{
+        if(!active(guard)) return call && call(false)
+
         bookmarks = data && data.length ? data : []
 
         console.log('Account', 'bookmarks cache load:', bookmarks.length, 'data:', data ? 'yes' : 'no')
 
         createMap()
 
-        if(call) call()
+        if(call) call(true)
     }).catch(()=>{
+        if(!active(guard)) return call && call(false)
+
         console.log('Account', 'bookmarks cache not load')
 
-        if(call) call()
+        if(call) call(false)
     })
 }
 
-function loadTrackerData(call){
+function loadTrackerData(call, guard){
+    if(!active(guard)) return call && call(false)
+
     Cache.getDataAnyCase('other', tracker_name).then((data)=>{
+        if(!active(guard)) return call && call(false)
+
         if(data){
             tracker_data.version = data.version || 0
             tracker_data.time    = data.time || 0
         }
 
-        if(call) call()
+        if(call) call(true)
     }).catch(()=>{
-        if(call) call()
+        if(call) call(active(guard))
     })
 }
 
@@ -186,13 +219,23 @@ function loadTrackerData(call){
  * @param {function} call - вызов по окончании
  * @return {void}
  */
-function update(call){
+function update(call, guard){
+    let done = (success = true)=>{
+        if(typeof call !== 'function') return
+        if(guard) call(success && active(guard))
+        else call()
+    }
+
+    if(!active(guard)) return done(false)
+
     if(Permit.sync){
         console.log('Account', 'sync enabled, updating bookmarks')
 
         LoadingProgress.status('Bookmarks start sync')
 
-        loadTrackerData(()=>{
+        loadTrackerData((loaded)=>{
+            if(!loaded || !active(guard)) return done(false)
+
             // Если с момента последнего обновления прошло больше 15 дней, то загружаем дамп
             if(tracker_data.time < Date.now() - 1000 * 60 * 60 * 24 * 15){
                 console.log('Account', 'bookmarks start full update', tracker_data.version)
@@ -200,6 +243,8 @@ function update(call){
                 LoadingProgress.status('Bookmarks loading full dump')
 
                 Api.load('bookmarks/dump', {dataType: 'text'}).then((result)=>{
+                    if(!active(guard)) return done(false)
+
                     LoadingProgress.status('Bookmarks parsing dump')
 
                     // !!! WebWorker почему-то зависает на телевизорах и вылетает, пока без него
@@ -215,7 +260,7 @@ function update(call){
                         if(!e.data.bookmarks){
                             console.error('Account', 'bookmarks wrong dump format', Utils.shortText(result, 300))
 
-                            if(call && typeof call == 'function') call()
+                            done(false)
 
                             return
                         }
@@ -223,20 +268,22 @@ function update(call){
                         console.log('Account', 'bookmarks full update complete, total:', e.data.bookmarks.length)
 
                         // Переводим строки с .data в объект, обновляем локальный кэш и карту
-                        rawToCard(e.data.bookmarks,()=>{
-                            saveToCache(e.data.version)
+                        rawToCard(e.data.bookmarks,(parsed)=>{
+                            if(!parsed || !active(guard)) return done(false)
 
-                            if(call && typeof call == 'function') call()
-                        })
+                            let saved = saveToCache(e.data.version, guard)
+                            if(guard) Promise.resolve(saved).then(done, ()=>done(false))
+                            else done()
+                        }, guard)
                     //})
                 }).catch((e)=>{
+                    if(!active(guard)) return done(false)
+
                     LoadingProgress.status('Bookmarks no dump load, trying cache')
 
                     console.error('Account', 'bookmarks full update fail, trying load from cache:', 'message', e.message)
 
-                    loadFromCache(()=>{
-                        if(call && typeof call == 'function') call()
-                    })
+                    loadFromCache(()=>done(false), guard)
                 })
             }
             // Иначе получаем только изменения с последней версии
@@ -245,10 +292,14 @@ function update(call){
 
                 LoadingProgress.status('Bookmarks load from cache')
                 
-                loadFromCache(()=>{
+                loadFromCache((loaded)=>{
+                    if((guard && !loaded) || !active(guard)) return done(false)
+
                     LoadingProgress.status('Bookmarks loading changelog')
 
                     Api.load('bookmarks/changelog?since=' + tracker_data.version).then((result)=>{
+                        if(!active(guard)) return done(false)
+
                         LoadingProgress.status('Bookmarks applying changelog')
 
                         result.changelog.forEach((change)=>{
@@ -294,32 +345,33 @@ function update(call){
                         })
 
                         // Сохраняем обновленные закладки в кэш
-                        saveToCache(result.version)
+                        let saved = saveToCache(result.version, guard)
 
                         // Обновляем карту
+                        if(!active(guard)) return done(false)
+
                         createMap()
 
                         // Обновляем каналы на андроид тв
-                        updateChannels()
+                        updateChannels(guard)
 
                         console.log('Account', 'bookmarks update complete to version', result.version, 'changes:', result.changelog.length, 'total:', bookmarks.length)
 
-                        if(call && typeof call == 'function') call()
+                        if(guard) Promise.resolve(saved).then(done, ()=>done(false))
+                        else done()
                     }).catch(()=>{
                         console.warn('Account', 'bookmarks update since fail')
 
-                        if(call && typeof call == 'function') call()
+                        done(false)
                     })
-                })
+                }, guard)
             }
-        })
+        }, guard)
     }
     else{
         console.log('Account', 'sync disabled')
 
-        rawToCard([], ()=>{
-            if(call && typeof call == 'function') call()
-        })
+        rawToCard([], ()=>done(), guard)
     }
 }
 
@@ -349,6 +401,49 @@ function clear(where){
             console.warn('Account', 'bookmarks clear fail')
         })
     }
+}
+
+/**
+ * Корзина очищенной истории в CUB: «Очистить историю» не удаляет историю сразу, её можно вернуть в течение trash.days дней
+ * @return {Promise} - {history — просмотров, bookmarks — закладок «История», expires — до какого времени (мс), days}
+ */
+function trash(guard = context()){
+    if(!active(guard)) return Promise.reject({stale: true})
+
+    return Api.load('history/trash').then((result)=>{
+        if(!active(guard)) return Promise.reject({stale: true})
+
+        return result.trash || {}
+    })
+}
+
+/**
+ * Вернуть очищенную историю: просмотры и закладки «История». Закладки приходят из bookmarks/changelog
+ * @return {Promise} - {restored — просмотров, bookmarks — закладок}
+ */
+function restore(guard = context()){
+    if(!active(guard)) return Promise.reject({stale: true})
+
+    // большая история возвращается дольше обычных 8 секунд
+    return Api.load('history/restore', {timeout: 30000}, {}).then((result)=>{
+        if(!active(guard)) return Promise.reject({stale: true})
+
+        return new Promise((resolve, reject)=>{
+            update((success)=>{
+                if(!success || !active(guard)) return reject({sync: true})
+
+                // Оповещаем другие устройства и перерисовываем открытые экраны
+                Socket.send('bookmarks',{})
+
+                Lampa.Listener.send('state:changed', {
+                    target: 'favorite',
+                    reason: 'read'
+                })
+
+                resolve(result)
+            }, guard)
+        })
+    })
 }
 
 /**
@@ -385,13 +480,13 @@ function all(){
  * Обновление каналов на андроид тв
  * @return {void}
  */
-function updateChannels(){
+function updateChannels(guard){
     if(Platform.is('android') && typeof AndroidJS.saveBookmarks !== 'undefined' && bookmarks.length){
         WebWorker.json({
             type: 'stringify',
             data: bookmarks
         },(j)=>{
-            AndroidJS.saveBookmarks(j.data)
+            if(active(guard)) AndroidJS.saveBookmarks(j.data)
         })
     }
 }
@@ -402,20 +497,22 @@ function updateChannels(){
  * @param {function} call - вызов по окончании
  * @return {void}
  */
-function rawToCard(rows, call){
+function rawToCard(rows, call, guard){
     WebWorker.utils({
         type: 'account_bookmarks_parse',
         data: rows
     },(e)=>{
+        if(!active(guard)) return call && call(false)
+
         bookmarks = Arrays.isArray(e.data) ? e.data : [] 
 
         console.log('Account', 'bookmarks rawToCard complete, total:', bookmarks.length)
         
         createMap()
 
-        updateChannels()
+        updateChannels(guard)
 
-        if(call) call()
+        if(call) call(true)
     })
 }
 
@@ -514,6 +611,10 @@ export default {
     push,
     update,
     clear,
+    trash,
+    restore,
+    context,
+    active,
     get,
     all,
     sync,
