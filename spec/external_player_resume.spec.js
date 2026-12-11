@@ -32,3 +32,57 @@ it('preserves deep-link scheme, escaped names and subtitles',()=>{
     expect(senplayerPlayUrl(data)).toMatch(/^SenPlayer:\/\/x-callback-url\/play\?/)
     expect(new URL(senplayerPlayUrl(data)).searchParams.get('name')).toBe('Фильм & 1')
 })
+
+describe('one-off external desktop player override',()=>{
+    function run({desktop=false,macOS=false,apple=false,override='other',pendingChoice='',saved='lampa',two=false,abortFirst=false}={}){
+        const calls=[]
+        const start=source.indexOf('function start(data, need, inner)')
+        const end=source.indexOf('function getUrlQuality(',start)
+        const playStart=source.indexOf('function play(data)')
+        const playEnd=source.indexOf('function iptv(data)',playStart)
+        const functions='let launch_player=pendingChoice, retained_pip_transition, work;\n'+source.slice(start,end)+source.slice(playStart,playEnd)+'\n({start,play})'
+        const launch=vm.runInNewContext(functions,{
+            pendingChoice,
+            Platform:{is:name=>name==='apple' && apple,desktop:()=>desktop,macOS:()=>macOS},
+            Storage:{field:key=>key==='player_nw_path'?'/Applications/mpv':saved},
+            Video:{verifyTube:()=>false,url:()=>calls.push('inner')},
+            Disclaimer:{needs:()=>false},
+            launchExternalPlayer:()=>calls.push('apple-or-mac'),
+            Preroll:{show:(data,next)=>next()},
+            Torserver:{toPlayUrl:url=>url,gstWork:()=>false},
+            ExternalPlayer:{PLAYER_TYPES:{MPV:'mpv'},openPlayer:()=>calls.push('mpv')},
+            toggle:()=>{}, Timeline:{needToContinue:()=>{}},
+            listener:{send:(name,event)=>{
+                if(name==='external') calls.push(name)
+                if(name==='create' && abortFirst){abortFirst=false;event.abort()}
+            }}
+        })
+        const data={url:'https://fixture.invalid/movie',torrent_hash:'fixture'}
+        if(override) data.launch_player=override
+        if(two) launch.play(data)
+        else launch.start(data,'torrent',()=>calls.push('inner'))
+        expect(data.launch_player).toBeUndefined()
+        if(two) launch.play(data)
+        return calls
+    }
+
+    it('can launch the explicitly selected native player on macOS desktop',()=>{
+        expect(run({desktop:true,macOS:true})).toEqual(['mpv','external'])
+    })
+
+    it('does not try desktop process launch on VIDAA, Safari or iPad',()=>{
+        expect(run()).toEqual(['inner'])
+        expect(run({macOS:true})).toEqual(['apple-or-mac'])
+        expect(run({apple:true})).toEqual(['apple-or-mac'])
+    })
+
+    it('uses the saved setting for the next launch in the same session',()=>{
+        expect(run({desktop:true,two:true})).toEqual(['mpv','external','inner'])
+        expect(run({desktop:true,two:true,saved:'other'})).toEqual(['mpv','external','mpv','external'])
+    })
+
+    it('consumes both one-off input paths when a create listener cancels',()=>{
+        expect(run({desktop:true,two:true,abortFirst:true})).toEqual(['inner'])
+        expect(run({desktop:true,two:true,abortFirst:true,override:'',pendingChoice:'other'})).toEqual(['inner'])
+    })
+})

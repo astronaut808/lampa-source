@@ -22,6 +22,7 @@
 | Переменная | По умолчанию | Назначение |
 | --- | --- | --- |
 | `LAMPA_CUB_TELEMETRY_ENABLED` | `false` | Отправка статистики через `src/services/metric.js` |
+| `LAMPA_CUB_ACHIEVEMENTS_ENABLED` | `false` | Достижения CUB, включая отправку событий плеера и досмотров. Требует отдельного согласия: оба флага, этот и `LAMPA_CUB_TELEMETRY_ENABLED`, должны быть `true`. Выключение не отключает синхронизацию истории. |
 | `LAMPA_BUILTIN_ADS_ENABLED` | `false` | Встроенный рекламный lifecycle, preroll и `personal.lampa` |
 | `LAMPA_SHOTS_ENABLED` | `false` | Автоматическая загрузка встроенного плагина Shots |
 | `LAMPA_PLAYBACK_METRICS_ENABLED` | `true` | Локальная диагностика воспроизведения |

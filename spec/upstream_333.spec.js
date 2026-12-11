@@ -15,8 +15,8 @@ const metric = fs.readFileSync(new URL('../src/services/metric.js', import.meta.
 
 describe('upstream integration', ()=>{
     it('reports the upstream application and stylesheet version', ()=>{
-        expect(manifest).toContain("css_version: '3.5.0'")
-        expect(manifest).toContain("app_version: '3.5.1'")
+        expect(manifest).toContain("css_version: '3.5.3'")
+        expect(manifest).toContain("app_version: '3.5.3'")
     })
 
     it('uses the public player volume API', ()=>{

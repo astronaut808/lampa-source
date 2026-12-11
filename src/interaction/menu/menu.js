@@ -15,6 +15,7 @@ import Editor from './editor'
 import Utils from '../../utils/utils'
 import Router from '../../core/router'
 import Favorite from '../../core/favorite'
+import CustomConfig from '../../custom/config'
 
 let html
 let last
@@ -110,6 +111,7 @@ let menu_items = [
     {action: 'history', title: 'menu_history', sprite: 'history'},
     {action: 'subscribes', title: 'title_subscribes', sprite: 'subscribes'},
     {action: 'timetable', title: 'menu_timeline', sprite: 'calendar'},
+    {action: 'achievements', title: 'achievements_title', sprite: 'achievements'},
     {action: 'mytorrents', title: 'menu_torrents', sprite: 'torrent'},
 ]
 
@@ -127,6 +129,7 @@ function init(){
         if(window.lampa_settings.disable_features.persons && item.action == 'myperson') return false
         if(window.lampa_settings.disable_features.subscribe && item.action == 'subscribes') return false
         if(!window.lampa_settings.feed && item.action == 'feed') return false
+        if(item.action == 'achievements' && (!window.lampa_settings.account_use || !CustomConfig.cubAchievementsEnabled)) return false
 
         if(!Lang.selected(['ru','uk','be']) && (item.action == 'relise' || item.action == 'anime' || item.action == 'feed')) return false
 
@@ -371,6 +374,12 @@ function ready(){
         if(prepared(action,['timetable'])){
             Router.call('timetable', {
                 title: Lang.translate('title_timetable')
+            })
+        }
+
+        if(CustomConfig.cubAchievementsEnabled && prepared(action,['achievements'])){
+            Router.call('achievements', {
+                title: Lang.translate('achievements_title')
             })
         }
 

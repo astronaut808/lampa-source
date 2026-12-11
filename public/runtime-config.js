@@ -1,5 +1,6 @@
 window.LampaRuntimeConfig = Object.freeze({
     cubTelemetryEnabled: false,
+    cubAchievementsEnabled: false,
     cubFriendsEnabled: false,
     cubPresenceEnabled: false,
     kinopoiskEnabled: false,

@@ -16,6 +16,8 @@ import Lang from '../lang'
 import Advert from './modal'
 import Input from '../../interaction/settings/input'
 import Bell from '../../interaction/bell'
+import Activity from '../../interaction/activity/activity'
+import CustomConfig from '../../custom/config'
 
 let profile_icon
 
@@ -128,9 +130,10 @@ function select(callback){
                 let maximum = Lampa.Account.hasPremium() ? 8 : 3
 
                 let list = items.map((elem, index)=>{
-                    elem.title    = elem.name
+                    elem.title    = ''
+                    elem.onDraw   = (item)=>item.find('.selectbox-item__title').text(Utils.capitalizeFirstLetter(elem.name || ''))
                     elem.template = 'selectbox_icon'
-                    elem.icon     = '<img src="' + Utils.protocol() + Manifest.cub_domain +'/img/profiles/'+elem.icon+'.png" class="size-medium" />'
+                    elem.icon     = '<img src="' + Utils.protocol() + Manifest.cub_domain +'/img/profiles/'+elem.icon+'.png" class="size-medium" style="border-radius: 100%;" />'
                     elem.clone    = clone[index]
                     elem.subtitle = elem.main ? Lang.translate('account_profile_main') : elem.child ? Lang.translate('account_profile_child') + ' ' + '(' + Lang.translate('filter_rating_to') + ' ' + (elem.age || 12) + ')' : ''
 
@@ -177,7 +180,27 @@ function select(callback){
                     }
                 }
                 
+                // достижения текущего профиля — отдельный экран; выбор профиля при этом не меняется
+                let achievements = {
+                    title: Lang.translate('achievements_open'),
+                    subtitle: account.profile.name ? ' ' : '',
+                    template: 'selectbox_icon',
+                    icon: '<svg class="size-medium"><use xlink:href="#sprite-star"></use></svg>',
+                    onDraw: (item)=>item.find('.selectbox-item__subtitle').text(account.profile.name || ''),
+                    onSelect: ()=>{
+                        Controller.toContent()
+
+                        Activity.push({
+                            url: '',
+                            title: Lang.translate('achievements_title'),
+                            component: 'achievements',
+                            page: 1
+                        })
+                    }
+                }
+
                 select = [additional].concat(list)
+                if(CustomConfig.cubAchievementsEnabled) select.push(achievements)
 
                 Select.show({
                     title: Lang.translate('account_profiles'),

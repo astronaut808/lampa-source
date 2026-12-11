@@ -616,15 +616,19 @@ function launchExternalPlayer(data, player_need, players, infuseCallbacks, onFal
  */
 function start(data, need, inner){
     let player_need = 'player' + (need ? '_' + need : '')
+    let selected_player = data.launch_player || launch_player
+    // The desktop menu chooses a program for this file, not for the session.
+    if(launch_player == 'other') launch_player = ''
+    if(data.launch_player == 'other') delete data.launch_player
+    else if(data.launch_player) launch_player = data.launch_player
+
     let launchInner = ()=>{
-        if(Disclaimer.needs(player_need, launch_player)) Disclaimer.show(inner, player_need)
-        else if(Disclaimer.needsTorrent && Disclaimer.needsTorrent(player_need, launch_player, data)) Disclaimer.show(inner, player_need, true)
+        if(Disclaimer.needs(player_need, selected_player)) Disclaimer.show(inner, player_need)
+        else if(Disclaimer.needsTorrent && Disclaimer.needsTorrent(player_need, selected_player, data)) Disclaimer.show(inner, player_need, true)
         else inner()
     }
 
-    if(data.launch_player) launch_player = data.launch_player
-
-    if(launch_player == 'lampa' || launch_player == 'inner' || Video.verifyTube(data.url)) launchInner()
+    if(selected_player == 'lampa' || selected_player == 'inner' || Video.verifyTube(data.url)) launchInner()
     else if(Platform.is('apple')){
         launchExternalPlayer(data, player_need, {
             vlc:        'vlc://${furl}',
@@ -642,7 +646,7 @@ function start(data, need, inner){
             else launchInner()
         })
     }
-    else if(Platform.macOS()){
+    else if(Platform.macOS() && !(Platform.desktop() && selected_player == 'other')){
         launchExternalPlayer(data, player_need, {
             mpv:    'mpv://${_url}',
             iina:   'iina://weblink?url=${url}',
@@ -668,7 +672,7 @@ function start(data, need, inner){
             tvosSelect: 'lampa://video?player=lists&src=${url}&playlist=${playlist}&segments=${segments}'
         }, null, launchInner)
     }
-    else if(Platform.is('webos') && (Storage.field(player_need) == 'webos' || launch_player == 'webos')){
+    else if(Platform.is('webos') && (Storage.field(player_need) == 'webos' || selected_player == 'webos')){
         Preroll.show(data,()=>{
             runWebOSPlayer({
                 need: 'com.webos.app.photovideo',
@@ -680,7 +684,7 @@ function start(data, need, inner){
             listener.send('external',data)
         })
     } 
-    else if(Platform.is('android') && (Storage.field(player_need) == 'android' || launch_player == 'android')){
+    else if(Platform.is('android') && (Storage.field(player_need) == 'android' || selected_player == 'android')){
         data.url   = Torserver.toPlayUrl(data.url)
         data.title = Utils.clearHtmlTags(data.title || '').trim()
         
@@ -701,8 +705,8 @@ function start(data, need, inner){
             listener.send('external',data)
         })
     }
-    else if(Platform.desktop() && Storage.field(player_need) == 'other'){
-        const path = Storage.field('player_nw_path')
+    else if(Platform.desktop() && (Storage.field(player_need) == 'other' || selected_player == 'other')){
+        const path = String(Storage.field('player_nw_path') || '')
         const supportedTypes = Object.values(ExternalPlayer.PLAYER_TYPES)
         const detectedType = supportedTypes.find(type => path.toLowerCase().indexOf(type) !== -1)
 
@@ -784,6 +788,9 @@ function getUrlQuality(quality, set_better = true){
  */
 
 function play(data){
+    let desktop_once = launch_player == 'other'
+    if(desktop_once) launch_player = ''
+
     // A plugin may replace playback synchronously while Video.url is starting.
     if(retained_pip_transition && retained_pip_transition.launching) cancelPipTransition()
 
@@ -793,12 +800,16 @@ function play(data){
     listener.send('create', {data, abort: () => run = false})
 
     if(!run){
+        if(data.launch_player == 'other') delete data.launch_player
         if(pipTransition && retained_pip_transition === pipTransition) destroy()
 
         return console.log('Player','play aborted by callback')
     }
 
-    if(pipTransition && retained_pip_transition !== pipTransition) return
+    if(pipTransition && retained_pip_transition !== pipTransition){
+        if(data.launch_player == 'other') delete data.launch_player
+        return
+    }
 
     console.log('Player','start play')
 
@@ -872,7 +883,8 @@ function play(data){
         })
     }
 
-    if(launch_player) data.launch_player = launch_player
+    if(desktop_once && !data.launch_player) data.launch_player = 'other'
+    else if(launch_player && data.launch_player != 'other') data.launch_player = launch_player
 
     start(data, data.torrent_hash ? 'torrent' : '', launch)
 }

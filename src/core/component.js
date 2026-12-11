@@ -21,6 +21,8 @@ import discuss from '../components/discuss'
 import recomend from '../components/recomend'
 import watch_history from '../components/watch_history'
 import friend from '../components/friend'
+import achievements from '../components/achievements'
+import CustomConfig from '../custom/config'
 
 let component = {
     main,
@@ -47,6 +49,8 @@ let component = {
     watch_history,
     friend
 }
+
+if(CustomConfig.cubAchievementsEnabled) component.achievements = achievements
 
 /**
  * Создать компонент

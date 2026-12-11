@@ -1,8 +1,9 @@
 import {describe, expect, it, vi} from 'vitest'
 import {loadBrowserModule} from './helpers/browser_module'
 
-function harness({failGain=false, failPreset=false, failSourceConnection=false, noCanvas=false} = {}){
+function harness({failGain=false, failPreset=false, failSourceConnection=false, noCanvas=false, legacyContext=false} = {}){
     let nodes=[], pending=new Map(), id=0
+    let time=0
     const stored={player_normalization_preset:'normal'}
     const setting=vi.fn((key,fallback)=>stored[key] ?? fallback)
     const target={}
@@ -19,7 +20,8 @@ function harness({failGain=false, failPreset=false, failSourceConnection=false, 
         return n
     }
     let context
-    const AudioContext=vi.fn(function(){
+    const AudioContext=vi.fn(function(options){
+        if(legacyContext && options) throw new Error('context options unsupported')
         context=this
         this.sampleRate=48000
         this.destination=target
@@ -34,11 +36,12 @@ function harness({failGain=false, failPreset=false, failSourceConnection=false, 
     const draw={clearRect:vi.fn(),fillRect:vi.fn()}
     const wrapper={find:()=>[{getContext:()=>noCanvas?null:draw}],append:vi.fn(),toggleClass:vi.fn(),remove:vi.fn()}
     const Normalization=loadBrowserModule('src/interaction/player/video/normalization.js',{
-        Storage:{get:setting},window:{AudioContext,innerHeight:720},$:()=>wrapper,
+        Storage:{get:setting},window:{AudioContext,innerHeight:720,performance:{now:()=>time}},$:()=>wrapper,
         requestAnimationFrame:fn=>{pending.set(++id,fn); return id},
         cancelAnimationFrame:key=>pending.delete(key)
     })
-    function frame(){
+    function frame(elapsed=32){
+        time+=elapsed
         const [key,fn]=pending.entries().next().value
         pending.delete(key); fn()
     }
@@ -104,5 +107,18 @@ describe('normalization graph lifecycle',()=>{
         normal.destroy()
         expect(s.nodes.every(n=>n.links.length===0)).toBe(true)
         expect(s.pending.size).toBe(0)
+    })
+    it('throttles spectrum analysis, and retries old AudioContext without options',()=>{
+        let s=harness({legacyContext:true})
+        let normal=new s.Normalization()
+        normal.attach({})
+        expect(s.AudioContext.mock.calls).toEqual([[{latencyHint:'playback'}],[]])
+        let fft=s.nodes.find(n=>n.kind==='analyser').getByteFrequencyData
+        expect(fft).toHaveBeenCalledOnce()
+        s.frame(16)
+        expect(fft).toHaveBeenCalledOnce()
+        s.frame(16)
+        expect(fft).toHaveBeenCalledTimes(2)
+        normal.destroy()
     })
 })
