@@ -3,9 +3,11 @@ const {test, expect} = require('@playwright/test')
 const movie = {id: 101, title: 'Smoke movie', original_title: 'Smoke movie', overview: 'A deterministic test card.',
     media_type: 'movie', release_date: '2020-01-01', vote_average: 7, vote_count: 100,
     poster_path: '/poster.svg', backdrop_path: null, genre_ids: [18], adult: false}
+const profileName = '<fixture-name>Viewer</fixture-name>'
+const achievementsTraffic = /\/api\/(?:achievements\/|history\/finish(?:[/?]|$)|friends\/achievements(?:[/?]|$))/
 const forbidden = /\/api\/metric\/|\/api\/kinopoisk\/list|\/api\/extensions\/install|\/api\/ad\/|personal\.lampa|google-analytics\.com|googletagmanager\.com|\/plugin\/(shots|engineer|halloween|black-friday|snow|new-year|womens-day)(?:[/?]|$)/
 
-async function boot(page, {telemetry = false, presence = false, socket = false, detailsStatus = 200, optionalDelay = 0, detailsDelay = 0, contentFiltering, adultFlags = {}} = {}){
+async function boot(page, {telemetry = false, achievements = false, presence = false, socket = false, detailsStatus = 200, optionalDelay = 0, detailsDelay = 0, contentFiltering, adultFlags = {}} = {}){
     const requests = [], errors = [], frames = []
     page.on('request', request=>requests.push(request.url()))
     page.on('pageerror', error=>errors.push(error.message))
@@ -22,8 +24,8 @@ async function boot(page, {telemetry = false, presence = false, socket = false, 
         const url = new URL(route.request().url())
         const local = url.origin === new URL(test.info().project.use.baseURL || process.env.LAMPA_TEST_URL || 'http://127.0.0.1:18090').origin
         const json = (data, status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)})
-        if(local && url.pathname === '/runtime-config.js' && (telemetry || presence || typeof contentFiltering === 'boolean')){
-            return route.fulfill({contentType:'application/javascript',body:'window.LampaRuntimeConfig=' + JSON.stringify({cubTelemetryEnabled:telemetry,cubPresenceEnabled:presence,builtinAdsEnabled:false,kinopoiskEnabled:false,contentFilteringEnabled:contentFiltering,shotsEnabled:false,seasonalEventsEnabled:false,postPlaybackReactionsEnabled:false})})
+        if(local && url.pathname === '/runtime-config.js' && (telemetry || achievements || presence || typeof contentFiltering === 'boolean')){
+            return route.fulfill({contentType:'application/javascript',body:'window.LampaRuntimeConfig=' + JSON.stringify({cubTelemetryEnabled:telemetry,cubAchievementsEnabled:achievements,cubPresenceEnabled:presence,builtinAdsEnabled:false,kinopoiskEnabled:false,contentFilteringEnabled:contentFiltering,shotsEnabled:false,seasonalEventsEnabled:false,postPlaybackReactionsEnabled:false})})
         }
         if(local && url.pathname === '/plugins_black_list.json') return json([])
         if(local && url.pathname === '/plugins/modification.js') return route.fulfill({contentType:'application/javascript',body:''})
@@ -46,6 +48,8 @@ async function boot(page, {telemetry = false, presence = false, socket = false, 
             return json({result:[],status:'pending'})
         }
         if(url.pathname.includes('/api/history/list')) return json({history:[{card:movie,views:1}],page:1,total_pages:1,total:1})
+        if(url.pathname.includes('/api/profiles/all')) return json({secuses:true,profiles:[{id:7,name:profileName,icon:1}]})
+        if(achievementsTraffic.test(url.pathname)) return json({secuses:true,achievements:[]})
         if(url.pathname.includes('/api/metric/')) return json({})
         if(url.pathname.endsWith('.svg') || /image\.tmdb|b-cdn/.test(url.hostname)){
             return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450"><rect width="300" height="450" fill="#284a68"/></svg>'})
@@ -90,6 +94,32 @@ for(const filtering of [false,true]){
         expect(s.errors).toEqual([])
     })
 }
+
+test('late extension rows use the live catalog order and hidden loaders do not run', async({page})=>{
+    const s=await boot(page)
+    await page.evaluate(()=>{
+        const main = Lampa.Activity.active().activity.component
+        main.items[0].toggle()
+        window.lateFocused = main.items[0]
+        Lampa.Storage.set('content_rows_main_order',{default:{order:['fixture_top','tmdb_now_watch'],hidden:['fixture_hidden']}})
+        window.lateHiddenCalls=0
+        let line = title=>({title,results:[{id:101,title:'Late fixture movie',source:'tmdb',media_type:'movie'}]})
+        Lampa.ContentRows.add({name:'fixture_hidden',title:'Hidden row',screen:'main',index:0,call:()=>done=>{
+            window.lateHiddenCalls++
+            done(line('Hidden fixture'))
+        }})
+        Lampa.ContentRows.add({name:'fixture_top',title:'Late row',screen:'main',index:0,call:()=>done=>done(Object.freeze(line('Late fixture')))})
+    })
+    await expect(page.locator('.card__title').filter({hasText:'Late fixture movie'})).toHaveCount(1)
+    await expect(page.locator('.card__title').first()).toHaveText('Late fixture movie')
+    expect(await page.evaluate(()=>window.lateHiddenCalls)).toBe(0)
+    expect(await page.evaluate(()=>{
+        let main=Lampa.Activity.active().activity.component
+        return main.items[main.active] === window.lateFocused && Lampa.Controller.own(window.lateFocused)
+    })).toBe(true)
+    expect(s.errors).toEqual([])
+    expect(s.requests.filter(url=>forbidden.test(url))).toEqual([])
+})
 
 test('catalog, card and Back work while optional enrichment is delayed', async({page})=>{
     const s = await boot(page,{optionalDelay:2000})
@@ -142,6 +172,36 @@ test('disabled telemetry does not prevent explicit CUB history access', async({p
     expect(s.requests.filter(url=>forbidden.test(url))).toEqual([])
     expect(s.errors).toEqual([])
 })
+
+for(const telemetry of [false,true]){
+    test('achievement API and navigation require separate consent; telemetry='+telemetry,async({page})=>{
+        const s=await boot(page,{telemetry,achievements:true})
+        const state=await page.evaluate(async()=>{
+            Lampa.Storage.set('account',{id:5,token:'browser-fixture-only',profile:{id:7}},true)
+            Lampa.Storage.set('account_use',true,true)
+            const api=Lampa.Account.Achievements
+            api.event('speed')
+            api.flush()
+            api.finish('movie_101')
+            const list=await new Promise(resolve=>api.list(()=>resolve(true),()=>resolve(false)))
+            const history=await new Promise((resolve,reject)=>Lampa.Account.Api.watchHistory({page:1},data=>resolve(data.total),()=>reject(new Error('fixture history failed'))))
+            return {list,history,component:!!Lampa.Component.get('achievements')}
+        })
+        expect(state).toEqual({list:telemetry,history:1,component:telemetry})
+        if(telemetry){
+            await expect.poll(()=>s.requests.filter(url=>achievementsTraffic.test(url)).length).toBe(3)
+            await page.evaluate(name=>{
+                Lampa.Storage.set('account',{id:5,token:'browser-fixture-only',profile:{id:7,name}},true)
+                Lampa.Account.Profile.select(()=>{})
+            },profileName)
+            await expect(page.locator('.selectbox-item__title').filter({hasText:profileName})).toHaveCount(1)
+            await expect(page.locator('.selectbox-item__subtitle').filter({hasText:profileName})).toHaveCount(1)
+            await expect(page.locator('fixture-name')).toHaveCount(0)
+        }
+        else expect(s.requests.filter(url=>achievementsTraffic.test(url))).toEqual([])
+        expect(s.errors).toEqual([])
+    })
+}
 
 async function overflowingPreference(page,key,value){
     await page.evaluate(({key,value})=>{

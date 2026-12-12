@@ -58,6 +58,7 @@ describe('safe startup profile', () => {
         const config = generateRuntimeConfig()
 
         expect(config).toContain('cubTelemetryEnabled: false')
+        expect(config).toContain('cubAchievementsEnabled: false')
         for(const key of ['cubFriendsEnabled','cubPresenceEnabled','externalTorrentAudioEnabled','playerSuspendOnScreensaverEnabled']) expect(config).toContain(key + ': false')
         expect(config).toContain('builtinAdsEnabled: false')
         expect(config).toContain('kinopoiskEnabled: false')
@@ -76,6 +77,7 @@ describe('safe startup profile', () => {
     it('can restore optional runtime features without rebuilding', () => {
         const config = generateRuntimeConfig({
             LAMPA_CUB_TELEMETRY_ENABLED: 'true',
+            LAMPA_CUB_ACHIEVEMENTS_ENABLED: 'true',
             LAMPA_CUB_FRIENDS_ENABLED: 'true',
             LAMPA_CUB_PRESENCE_ENABLED: 'true',
             LAMPA_KINOPOISK_ENABLED: 'true',
@@ -95,6 +97,7 @@ describe('safe startup profile', () => {
         })
 
         expect(config).toContain('cubTelemetryEnabled: true')
+        expect(config).toContain('cubAchievementsEnabled: true')
         for(const key of ['cubFriendsEnabled','cubPresenceEnabled','externalTorrentAudioEnabled','playerSuspendOnScreensaverEnabled']) expect(config).toContain(key + ': true')
         expect(config).toContain('builtinAdsEnabled: true')
         expect(config).toContain('kinopoiskEnabled: true')
@@ -108,6 +111,11 @@ describe('safe startup profile', () => {
         expect(config).toContain('networkMetricsEnabled: false')
         expect(config).toContain('progressiveCardEnabled: false')
         expect(config).toContain('fastStartupEnabled: false')
+    })
+
+    it('does not infer consent for CUB achievements from either flag alone', () => {
+        expect(generateRuntimeConfig({LAMPA_CUB_TELEMETRY_ENABLED:'false', LAMPA_CUB_ACHIEVEMENTS_ENABLED:'true'})).toContain('cubAchievementsEnabled: false')
+        expect(generateRuntimeConfig({LAMPA_CUB_TELEMETRY_ENABLED:'true', LAMPA_CUB_ACHIEVEMENTS_ENABLED:'false'})).toContain('cubAchievementsEnabled: false')
     })
 
     it('removes artificial startup waits and limits the first catalog batch', ()=>{

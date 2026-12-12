@@ -207,6 +207,7 @@ function init(){
         work.flow_switched = e.url
         work.url = e.url
 
+        Panel.setSubs([])
         Video.url(Torserver.toPlayUrl(e.url), true)
 
         Timeline.resetContinue()
@@ -431,10 +432,88 @@ function runWebOSPlayer(params){
 
 
 /**
+ * VidHub /play: позиция в секундах. 0 не шлём, чтобы плеер не сбрасывал свой resume.
+ * https://vidhub.okaapps.com/3rd-party-app-integration/
+ */
+function resumeSeconds(data){
+    let tl = data && data.timeline
+
+    if(!tl) return 0
+
+    let time = Number(tl.time || 0)
+    let duration = Number(tl.duration || 0)
+    if(!Number.isFinite(time) || time < 0 || !Number.isFinite(duration) || duration < 0) return 0
+    // Explicit seconds win. Finished titles should not open at EOF.
+    if(time > 0) return duration && time >= duration ? 0 : Math.min(31536000, Math.floor(time))
+
+    let percent = Number(tl.percent || 0)
+    // Timeline.percent is always 0..100, including values below one percent.
+    if(duration > 0 && Number.isFinite(percent) && percent > 0 && percent < 100) return Math.min(31536000, Math.floor(duration * percent / 100))
+
+    return 0
+}
+
+function vidhubResumeSeconds(data){
+    return resumeSeconds(data)
+}
+
+function vidhubPlayUrl(data){
+    let query = 'url=' + encodeURIComponent(Torserver.toPlayUrl(data.url))
+    let position = vidhubResumeSeconds(data)
+
+    if(position > 0) query += '&position=' + position
+
+    let filename = Utils.clearHtmlTags(data.path || data.title || '').trim()
+
+    if(filename) query += '&filename=' + encodeURIComponent(filename)
+
+    let sub = data.subtitles && data.subtitles[0] && data.subtitles[0].url
+
+    if(sub) query += '&sub=' + encodeURIComponent(String(sub).replace('&preload', '&play'))
+
+    return 'open-vidhub://x-callback-url/play?' + query + '&x-source=Lampa'
+}
+
+/**
+ * SenPlayer /play: position в секундах (6.1.0+), name и sub (5.9.0+).
+ * 0 не шлём, чтобы плеер не сбрасывал свой resume.
+ * https://docs.qq.com/markdown/DQWJpWUpRRnRNRnF4
+ */
+function senplayerResumeSeconds(data){
+    return resumeSeconds(data)
+}
+
+function senplayerPlayUrl(data){
+    let scheme = Platform.is('apple_tv') ? 'SenPlayer' : 'senplayer'
+    let query = 'url=' + encodeURIComponent(Torserver.toPlayUrl(data.url))
+    let position = senplayerResumeSeconds(data)
+
+    if(position > 0) query += '&position=' + position
+
+    let raw = Utils.clearHtmlTags(data.path || data.title || '').trim()
+    let name = raw.split('/').pop()
+
+    if(name) query += '&name=' + encodeURIComponent(name)
+
+    let sub = data.subtitles && data.subtitles[0] && data.subtitles[0].url
+
+    if(sub) query += '&sub=' + encodeURIComponent(String(sub).replace('&preload', '&play'))
+
+    return scheme + '://x-callback-url/play?' + query
+}
+
+/**
  * Получить ссылку на внешний плеер
  */
 function externalPlayer(player_need, data, players, infuseCallbacks){
     let player   = Storage.field(player_need)
+
+    // /open не принимает position. /play — один ролик, секунды из Timeline.
+    if(player == 'vidhub') return vidhubPlayUrl(data)
+
+    // Шаблон ниже передаёт только url. position, name и sub собираются здесь.
+    if(player == 'senplayer') return senplayerPlayUrl(data)
+
     let url      = encodeURIComponent(Torserver.toPlayUrl(data.url))
     let _url     = encodeURI(Torserver.toPlayUrl(data.url))
     let furl     = Torserver.toPlayUrl(data.url)
@@ -537,22 +616,26 @@ function launchExternalPlayer(data, player_need, players, infuseCallbacks, onFal
  */
 function start(data, need, inner){
     let player_need = 'player' + (need ? '_' + need : '')
+    let selected_player = data.launch_player || launch_player
+    // The desktop menu chooses a program for this file, not for the session.
+    if(launch_player == 'other') launch_player = ''
+    if(data.launch_player == 'other') delete data.launch_player
+    else if(data.launch_player) launch_player = data.launch_player
+
     let launchInner = ()=>{
-        if(Disclaimer.needs(player_need, launch_player)) Disclaimer.show(inner, player_need)
-        else if(Disclaimer.needsTorrent && Disclaimer.needsTorrent(player_need, launch_player, data)) Disclaimer.show(inner, player_need, true)
+        if(Disclaimer.needs(player_need, selected_player)) Disclaimer.show(inner, player_need)
+        else if(Disclaimer.needsTorrent && Disclaimer.needsTorrent(player_need, selected_player, data)) Disclaimer.show(inner, player_need, true)
         else inner()
     }
 
-    if(data.launch_player) launch_player = data.launch_player
-
-    if(launch_player == 'lampa' || launch_player == 'inner' || Video.verifyTube(data.url)) launchInner()
+    if(selected_player == 'lampa' || selected_player == 'inner' || Video.verifyTube(data.url)) launchInner()
     else if(Platform.is('apple')){
         launchExternalPlayer(data, player_need, {
             vlc:        'vlc://${furl}',
             nplayer:    'nplayer-${furl}',
             infuse:     'infuse://x-callback-url/play?url=${url}',
             senplayer:  'senplayer://x-callback-url/play?url=${url}',
-            vidhub:     'open-vidhub://x-callback-url/open?&url=${url}',
+            vidhub:     'open-vidhub://x-callback-url/play?url=${url}',
             svplayer:   'svplayer://x-callback-url/stream?url=${url}',
             tracyplayer:'tracy://open?url=${url}'
         }, null, ()=>{
@@ -563,12 +646,13 @@ function start(data, need, inner){
             else launchInner()
         })
     }
-    else if(Platform.macOS()){
+    else if(Platform.macOS() && !(Platform.desktop() && selected_player == 'other')){
         launchExternalPlayer(data, player_need, {
             mpv:    'mpv://${_url}',
             iina:   'iina://weblink?url=${url}',
             nplayer:'nplayer-${_url}',
             infuse: 'infuse://x-callback-url/play?url=${url}',
+            vidhub: 'open-vidhub://x-callback-url/play?url=${url}',
             senplayer: 'senplayer://x-callback-url/play?url=${url}'
         }, null, launchInner)
     }
@@ -579,7 +663,7 @@ function start(data, need, inner){
             vlc:        'vlc-x-callback://x-callback-url/stream?url=${url}',
             infuse:     `infuse://x-callback-url/play?x-success=${apple_tv_client}://infuseDidFinish&x-error=${apple_tv_client}://infuseDidFail&url=\${url}&playlist=\${playlist}`,
             senplayer:  'SenPlayer://x-callback-url/play?url=${url}',
-            vidhub:     'open-vidhub://x-callback-url/open?url=${url}',
+            vidhub:     'open-vidhub://x-callback-url/play?url=${url}',
             svplayer:   'svplayer://x-callback-url/stream?url=${url}',
             tracyplayer:'tracy://open?url=${url}',
             tvospro:       'lampa://video?player=tvospro&src=${url}&playlist=${playlist}&segments=${segments}',
@@ -588,7 +672,7 @@ function start(data, need, inner){
             tvosSelect: 'lampa://video?player=lists&src=${url}&playlist=${playlist}&segments=${segments}'
         }, null, launchInner)
     }
-    else if(Platform.is('webos') && (Storage.field(player_need) == 'webos' || launch_player == 'webos')){
+    else if(Platform.is('webos') && (Storage.field(player_need) == 'webos' || selected_player == 'webos')){
         Preroll.show(data,()=>{
             runWebOSPlayer({
                 need: 'com.webos.app.photovideo',
@@ -600,7 +684,7 @@ function start(data, need, inner){
             listener.send('external',data)
         })
     } 
-    else if(Platform.is('android') && (Storage.field(player_need) == 'android' || launch_player == 'android')){
+    else if(Platform.is('android') && (Storage.field(player_need) == 'android' || selected_player == 'android')){
         data.url   = Torserver.toPlayUrl(data.url)
         data.title = Utils.clearHtmlTags(data.title || '').trim()
         
@@ -621,8 +705,8 @@ function start(data, need, inner){
             listener.send('external',data)
         })
     }
-    else if(Platform.desktop() && Storage.field(player_need) == 'other'){
-        const path = Storage.field('player_nw_path')
+    else if(Platform.desktop() && (Storage.field(player_need) == 'other' || selected_player == 'other')){
+        const path = String(Storage.field('player_nw_path') || '')
         const supportedTypes = Object.values(ExternalPlayer.PLAYER_TYPES)
         const detectedType = supportedTypes.find(type => path.toLowerCase().indexOf(type) !== -1)
 
@@ -704,6 +788,9 @@ function getUrlQuality(quality, set_better = true){
  */
 
 function play(data){
+    let desktop_once = launch_player == 'other'
+    if(desktop_once) launch_player = ''
+
     // A plugin may replace playback synchronously while Video.url is starting.
     if(retained_pip_transition && retained_pip_transition.launching) cancelPipTransition()
 
@@ -713,12 +800,16 @@ function play(data){
     listener.send('create', {data, abort: () => run = false})
 
     if(!run){
+        if(data.launch_player == 'other') delete data.launch_player
         if(pipTransition && retained_pip_transition === pipTransition) destroy()
 
         return console.log('Player','play aborted by callback')
     }
 
-    if(pipTransition && retained_pip_transition !== pipTransition) return
+    if(pipTransition && retained_pip_transition !== pipTransition){
+        if(data.launch_player == 'other') delete data.launch_player
+        return
+    }
 
     console.log('Player','start play')
 
@@ -792,7 +883,8 @@ function play(data){
         })
     }
 
-    if(launch_player) data.launch_player = launch_player
+    if(desktop_once && !data.launch_player) data.launch_player = 'other'
+    else if(launch_player && data.launch_player != 'other') data.launch_player = launch_player
 
     start(data, data.torrent_hash ? 'torrent' : '', launch)
 }

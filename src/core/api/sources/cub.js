@@ -175,6 +175,17 @@ function main(params = {}, oncomplete, onerror){
         }
     ]
 
+    // Names let the user reorder these rows on the main screen.
+    ;[
+        ['cub_now_watch', Lang.translate('title_now_watch')],
+        ['cub_latest', Lang.translate('title_latest')],
+        ['cub_fire', Lang.translate('title_fire')],
+        ['cub_high_quality', Lang.translate('title_in_high_quality')],
+        ['cub_top100_movie', Lang.translate('title_top_100') + ' - ' + Lang.translate('menu_movies')],
+        ['cub_top100_tv', Lang.translate('title_top_100') + ' - ' + Lang.translate('menu_tv')],
+        ['cub_trailers', Lang.translate('title_trailers') + ' - ' + Lang.translate('title_new')]
+    ].forEach((row, i)=>ContentRows.named(row[0], row[1], parts_data[i]))
+
     ContentRows.call('main', params, parts_data)
 
     let start_shuffle = parts_data.length + 1
@@ -214,7 +225,7 @@ function main(params = {}, oncomplete, onerror){
                 parts_data.push(event)
             })
 
-            Arrays.shuffleArrayFromIndex(parts_data, start_shuffle)
+            Api.shuffleParts(parts_data, start_shuffle)
         },false, false, {cache:  {life: day * 3}})
     }
 

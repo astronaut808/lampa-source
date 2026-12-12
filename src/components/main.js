@@ -4,6 +4,7 @@ import Background from '../interaction/background'
 import Utils from '../utils/utils'
 import Router from '../core/router'
 import StartupMetrics from '../utils/startup_metrics'
+import ContentRows from '../core/content_rows'
 
 /**
  * Компонент главной страницы
@@ -16,18 +17,43 @@ function component(object){
 
     comp.use({
         onCreate: function(){
+            this.main_destroyed = false
             let ready = (data)=>{
+                if(this.main_destroyed) return
                 this.build(data)
 
                 StartupMetrics.catalogReady()
             }
-            let nextCall = Api.main(object, ready, this.empty.bind(this))
+            let nextCall = Api.main(object, ready, status=>{
+                if(!this.main_destroyed) this.empty(status)
+            })
 
             if(typeof nextCall == 'function') next = nextCall
         },
+        onBuild: function(){
+            // Rows of extensions that load after the screen was built join it in place
+            ContentRows.attach(object, (data, after)=>this.emit('insertLines', data, after))
+        },
+        onDestroy: function(){
+            this.main_destroyed = true
+            ContentRows.detach(object)
+        },
         onNext: function(resolve, reject){
             if(next){
-                next(resolve.bind(this), reject.bind(this))
+                ContentRows.loadingNext(object, true)
+                let settle = callback=>(...args)=>{
+                    try{
+                        if(!this.main_destroyed) callback.apply(this, args)
+                    }
+                    finally{
+                        ContentRows.loadingNext(object, false)
+                    }
+                }
+                try {next(settle(resolve), settle(reject))}
+                catch(error){
+                    ContentRows.loadingNext(object, false)
+                    throw error
+                }
             }
             else reject.call(this)
         },

@@ -12,6 +12,10 @@ as_boolean() {
 }
 
 cub_telemetry_enabled="$(as_boolean "${LAMPA_CUB_TELEMETRY_ENABLED:-false}")"
+cub_achievements_enabled="$(as_boolean "${LAMPA_CUB_ACHIEVEMENTS_ENABLED:-false}")"
+if [ "$cub_telemetry_enabled" != true ]; then
+    cub_achievements_enabled=false
+fi
 cub_friends_enabled="$(as_boolean "${LAMPA_CUB_FRIENDS_ENABLED:-false}")"
 cub_presence_enabled="$(as_boolean "${LAMPA_CUB_PRESENCE_ENABLED:-false}")"
 kinopoisk_enabled="$(as_boolean "${LAMPA_KINOPOISK_ENABLED:-false}")"
@@ -32,6 +36,7 @@ fast_startup_enabled="$(as_boolean "${LAMPA_FAST_STARTUP_ENABLED:-true}")"
 {
     printf 'window.LampaRuntimeConfig = Object.freeze({\n'
     printf '    cubTelemetryEnabled: %s,\n' "$cub_telemetry_enabled"
+    printf '    cubAchievementsEnabled: %s,\n' "$cub_achievements_enabled"
     printf '    cubFriendsEnabled: %s,\n' "$cub_friends_enabled"
     printf '    cubPresenceEnabled: %s,\n' "$cub_presence_enabled"
     printf '    kinopoiskEnabled: %s,\n' "$kinopoisk_enabled"

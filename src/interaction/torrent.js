@@ -582,8 +582,15 @@ function list(items, params){
 
             if(params.movie.id) Favorite.add('history', params.movie, 100)
 
-            preload(element, ()=>{
-                Player.play(element)
+            // A cancelled preloader must not keep the one-file desktop override on the list item.
+            let attempt = element
+            if(element.launch_player == 'other'){
+                attempt = Object.assign({}, element)
+                delete element.launch_player
+            }
+
+            preload(attempt, ()=>{
+                Player.play(attempt)
 
                 Player.callback(()=>{
                     Controller.toggle('modal')
@@ -626,6 +633,13 @@ function list(items, params){
                 menu.push({
                     title: Lang.translate('player_lauch') + ' - Android',
                     player: 'android'
+                })
+            }
+
+            if(Platform.desktop()){
+                menu.push({
+                    title: Lang.translate('player_lauch') + ' - ' + Lang.translate('settings_param_player_outside'),
+                    player: 'other'
                 })
             }
             
@@ -685,7 +699,7 @@ function list(items, params){
                     if(a.player){
                         element.launch_player = a.player
 
-                        Player.runas(a.player)
+                        if(a.player != 'other') Player.runas(a.player)
 
                         item.trigger('hover:enter')
                     }
