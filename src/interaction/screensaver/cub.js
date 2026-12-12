@@ -12,6 +12,7 @@ class Cub{
     }
 
     create(){
+        this.destroyed = false
         this.html = Template.get('screensaver')
 
         let source = this.params && this.params.url ? this.params.url : Storage.get('cub_screensaver','')
@@ -34,6 +35,8 @@ class Cub{
     }
 
     load(video, er){
+        if(this.destroyed) return
+
         video.load()
 
         let playPromise
@@ -44,6 +47,8 @@ class Cub{
         catch(e){ }
 
         let startPlay = ()=>{
+            if(this.destroyed) return
+
             console.log('Screesaver','playing')
 
             this.preload.remove()
@@ -59,17 +64,22 @@ class Cub{
     }
 
     video(src){
+        if(this.destroyed) return
+
         let video = $('<video class="screensaver__video visible" muted loop poster="./img/video_poster.png" type="video/mp4"></video>')
 
         this.html.prepend(video)
 
         video[0].src = src
+        this.video_element = video[0]
 
         this.load(video[0])
     }
 
     cache(url){
         let getblob = (result)=>{
+            if(this.destroyed) return
+
             return new Promise((resolve, reject) => {
                 console.log('Screesaver','db find:', result ? 'true' : 'false')
 
@@ -78,20 +88,23 @@ class Cub{
                     console.log('Screesaver','start download video')
 
                     let xhr = new XMLHttpRequest()
+                    this.xhr = xhr
                     xhr.open('GET', url, true)
                     xhr.responseType = 'blob'
 
-                    xhr.onload = function(e) {
-                        if (this.status == 200) {
-                            Cache.addData('screensavers',url, this.response).then(()=>{
-                                console.log('Screesaver','push blob to db')
-    
-                                resolve(this.response)
-                            }).catch(resolve.bind(this.response))
+                    xhr.onload = ()=>{
+                        this.xhr = null
+                        if(this.destroyed) return resolve()
+
+                        if(xhr.status == 200){
+                            Cache.addData('screensavers',url,xhr.response).catch(()=>{}).then(()=>resolve(xhr.response))
                         }
                         else reject()
                     }
-                    xhr.onerror = reject
+                    xhr.onerror = xhr.onabort = error=>{
+                        this.xhr = null
+                        reject(error)
+                    }
 
                     xhr.send()
                 }
@@ -99,13 +112,17 @@ class Cub{
         }
 
         Cache.getData('screensavers',url).then(getblob).then(blob=>{
+            if(this.destroyed) return
+
             console.log('Screesaver','set video blob')
 
             this.create_url_blob = URL.createObjectURL(new Blob( [ blob ], {type: "video/mp4"} ))
 
             this.video(this.create_url_blob)
         }).catch(e=>{
-            console.log('Screesaver','error:', typeof e == 'string' ? e : e.message)
+            if(this.destroyed) return
+
+            console.log('Screesaver','error:', typeof e == 'string' ? e : e?.message)
 
             this.video(url)
         })
@@ -115,12 +132,31 @@ class Cub{
         return this.html
     }
 
+    quiesce(){
+        if(this.destroyed) return
+
+        this.destroyed = true
+
+        if(this.xhr) this.xhr.abort()
+        if(this.video_element) this.video_element.pause()
+        this.time.destroy()
+    }
+
     destroy(){
+        this.quiesce()
+
+        if(this.video_element){
+            this.video_element.removeAttribute('src')
+            this.video_element.load()
+            this.video_element = null
+        }
+
         this.html.remove()
 
-        this.video = ()=>{}
-
-        if(this.create_url_blob) URL.revokeObjectURL(this.create_url_blob)
+        if(this.create_url_blob){
+            URL.revokeObjectURL(this.create_url_blob)
+            this.create_url_blob = null
+        }
     }
 }
 

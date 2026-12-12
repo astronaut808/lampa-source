@@ -18,6 +18,7 @@ class Aerial{
     }
 
     create(){
+        this.destroyed = false
         this.html = Template.get('screensaver')
 
         this.preload = $('<div class="screensaver__preload"></div>')
@@ -27,12 +28,15 @@ class Aerial{
         this.overlay = $('<div class="screensaver__video-overlay"></div>')
 
         this.video.addEventListener('timeupdate', ()=>{
+            if(this.destroyed) return
+
             if(this.video.duration){
                 let visible = this.video.currentTime > 0 && this.video.currentTime < this.video.duration - 5
                 let points  = this.object.pointsOfInterest
 
                 if(visible !== this.visible){
                     this.visible = visible
+                    clearTimeout(this.transition_timeout)
 
                     this.info.toggleClass('visible', visible)
 
@@ -88,13 +92,19 @@ class Aerial{
     }
 
     select(){
+        if(this.destroyed || !this.items.length) return false
+
         this.object = this.items[Math.floor(Math.random()*this.items.length)]
 
         this.title.text(this.object.name.replace(/\s\d$/,''))
         this.tagline.text(Utils.capitalizeFirstLetter(this.object.type))
+
+        return true
     }
 
     fadeVideoIn(time) {
+        if(this.destroyed) return
+
         if (time > 0) {
             this.transition_timeout = setTimeout(this.fadeVideoIn.bind(this), 16, time - 16)
         }
@@ -105,6 +115,8 @@ class Aerial{
     }
 
     fadeVideoOut(time) {
+        if(this.destroyed) return
+
         if (time > 0) {
             this.transition_timeout = setTimeout(this.fadeVideoOut.bind(this), 16, time - 16)
         }
@@ -115,6 +127,8 @@ class Aerial{
     }
 
     play(){
+        if(this.destroyed || !this.object) return
+
         this.video.src = this.object.src.H2641080p.replace('https:','http:')
 
         this.video.load()
@@ -127,6 +141,8 @@ class Aerial{
         catch(e){ }
 
         let startPlay = ()=>{
+            if(this.destroyed) return
+
             console.log('Screesaver','playing')
 
             this.preload.remove()
@@ -149,11 +165,13 @@ class Aerial{
         if(this.items.length) call()
         else{
             this.net.silent('https://raw.githubusercontent.com/OrangeJedi/Aerial/master/videos.json',(json)=>{
-                this.items = json.filter(a=>a.src.H2641080p)
+                if(this.destroyed) return
+
+                this.items = Array.isArray(json) ? json.filter(a=>a?.src?.H2641080p) : []
 
                 Storage.set('screensaver_aerial_items',this.items)
 
-                call()
+                if(this.items.length) call()
             })
         }
     }
@@ -162,12 +180,27 @@ class Aerial{
         return this.html
     }
 
-    destroy(){
-        this.html.remove()
+    quiesce(){
+        if(this.destroyed) return
 
+        this.destroyed = true
+
+        if(this.video) this.video.pause()
         this.net.clear()
-
         clearTimeout(this.transition_timeout)
+        this.time.destroy()
+    }
+
+    destroy(){
+        this.quiesce()
+
+        if(this.video){
+            this.video.removeAttribute('src')
+            this.video.load()
+            this.video = null
+        }
+
+        this.html.remove()
     }
 }
 

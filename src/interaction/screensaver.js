@@ -90,6 +90,11 @@ class Screensaver{
     show(type, params){
         clearTimeout(this.timer)
 
+        this.html.stop(true, true)
+
+        // An old fade-out callback must never own a newly opened screensaver.
+        if(this.screensaver) this.screensaver.destroy()
+
         this.listener.send('start',{})
 
         let select = Storage.field('screensaver_type')
@@ -127,16 +132,19 @@ class Screensaver{
     }
 
     stopSlideshow(){
+        let screensaver = this.screensaver
         this.worked = false
-        
-        this.html.fadeOut(300,()=>{
-            this.html.removeClass('visible')
+        this.screensaver = false
 
-            if(this.screensaver){
-                this.screensaver.destroy()
-                this.screensaver = false
-            }
-        })
+        if(screensaver){
+            // Stop async work now, but keep the departing view until its fade ends.
+            if(screensaver.quiesce) screensaver.quiesce()
+
+            this.html.stop(true, true).fadeOut(300,()=>{
+                this.html.removeClass('visible')
+                screensaver.destroy()
+            })
+        }
     
         this.resetTimer()
 
