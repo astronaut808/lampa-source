@@ -8,6 +8,7 @@ import Platform from '../../../core/platform'
 import Lang from '../../../core/lang'
 import Permit from '../../../core/account/permit'
 import ContentPolicy from '../../../custom/content_policy'
+import CustomConfig from '../../../custom/config'
 
 export default {
     onCreate: function(){
@@ -15,7 +16,7 @@ export default {
 
         let adult_block = this.data.movie.adult && ContentPolicy.sensitiveContentRestricted(Permit.child)
 
-        if(!adult_block && videos && videos.results.length && !window.lampa_settings.disable_features.trailers){
+        if(!adult_block && videos && videos.results.length && CustomConfig.trailersEnabled){
             this.html.find('.view--trailer').on('hover:enter',()=>{
                 let items = []
 

@@ -8,6 +8,7 @@ window.LampaRuntimeConfig = Object.freeze({
     playerSuspendOnScreensaverEnabled: false,
     builtinAdsEnabled: false,
     shotsEnabled: false,
+    trailersEnabled: true,
     seasonalEventsEnabled: false,
     postPlaybackReactionsEnabled: false,
     cubWatchHistoryEnabled: true,
