@@ -13,6 +13,10 @@ const CustomConfig = Object.freeze({
     playerSuspendOnScreensaverEnabled: RuntimeConfig.playerSuspendOnScreensaverEnabled === true,
     builtinAdsEnabled: RuntimeConfig.builtinAdsEnabled === true,
     shotsEnabled: RuntimeConfig.shotsEnabled === true,
+    get trailersEnabled(){
+        return RuntimeConfig.trailersEnabled !== false &&
+            !(typeof window !== 'undefined' && window.lampa_settings?.disable_features?.trailers)
+    },
     seasonalEventsEnabled: RuntimeConfig.seasonalEventsEnabled === true,
     postPlaybackReactionsEnabled: RuntimeConfig.postPlaybackReactionsEnabled === true,
     cubWatchHistoryEnabled: RuntimeConfig.cubWatchHistoryEnabled !== false,

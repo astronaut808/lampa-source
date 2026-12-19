@@ -63,6 +63,7 @@ describe('safe startup profile', () => {
         expect(config).toContain('builtinAdsEnabled: false')
         expect(config).toContain('kinopoiskEnabled: false')
         expect(config).toContain('shotsEnabled: false')
+        expect(config).toContain('trailersEnabled: true')
         expect(config).toContain('seasonalEventsEnabled: false')
         expect(config).toContain('postPlaybackReactionsEnabled: false')
         expect(config).toContain('cubWatchHistoryEnabled: true')
@@ -85,6 +86,7 @@ describe('safe startup profile', () => {
             LAMPA_PLAYER_SUSPEND_ON_SCREENSAVER_ENABLED: 'true',
             LAMPA_BUILTIN_ADS_ENABLED: '1',
             LAMPA_SHOTS_ENABLED: 'on',
+            LAMPA_TRAILERS_ENABLED: 'false',
             LAMPA_SEASONAL_EVENTS_ENABLED: 'true',
             LAMPA_POST_PLAYBACK_REACTIONS_ENABLED: 'true',
             LAMPA_CUB_WATCH_HISTORY_ENABLED: 'false',
@@ -102,6 +104,7 @@ describe('safe startup profile', () => {
         expect(config).toContain('builtinAdsEnabled: true')
         expect(config).toContain('kinopoiskEnabled: true')
         expect(config).toContain('shotsEnabled: true')
+        expect(config).toContain('trailersEnabled: false')
         expect(config).toContain('seasonalEventsEnabled: true')
         expect(config).toContain('postPlaybackReactionsEnabled: true')
         expect(config).toContain('cubWatchHistoryEnabled: false')

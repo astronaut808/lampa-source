@@ -548,7 +548,7 @@ function full(params, oncomplete, onerror, onupdate){
             status.append('simular', json)
         },status.error.bind(status), {life: day * 7})
 
-        if(!Permit.child){
+        if(!Permit.child && CustomConfig.trailersEnabled){
             TMDB.videos(params, (json)=>{
                 status.append('videos', json)
             },status.error.bind(status))
