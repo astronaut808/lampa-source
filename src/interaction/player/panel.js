@@ -250,6 +250,8 @@ function init(){
         update('peding', e.down)
     })
 
+    Video.listener.follow('vidaa', e=>Html.elem('playinfo').toggleClass('hide', !e.active))
+
     Video.listener.follow('canplay',()=>{
         canplay()
     })

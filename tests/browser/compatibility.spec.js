@@ -7,7 +7,7 @@ const profileName = '<fixture-name>Viewer</fixture-name>'
 const achievementsTraffic = /\/api\/(?:achievements\/|history\/finish(?:[/?]|$)|friends\/achievements(?:[/?]|$))/
 const forbidden = /\/api\/metric\/|\/api\/kinopoisk\/list|\/api\/extensions\/install|\/api\/ad\/|personal\.lampa|google-analytics\.com|googletagmanager\.com|\/plugin\/(shots|engineer|halloween|black-friday|snow|new-year|womens-day)(?:[/?]|$)/
 
-async function boot(page, {telemetry = false, achievements = false, presence = false, socket = false, detailsStatus = 200, optionalDelay = 0, detailsDelay = 0, contentFiltering, trailersEnabled, includeTrailer = false, adultFlags = {}} = {}){
+async function boot(page, {vidaa = false, telemetry = false, achievements = false, presence = false, socket = false, detailsStatus = 200, optionalDelay = 0, detailsDelay = 0, contentFiltering, trailersEnabled, includeTrailer = false, adultFlags = {}} = {}){
     const requests = [], errors = [], frames = []
     page.on('request', request=>requests.push(request.url()))
     page.on('pageerror', error=>errors.push(error.message))
@@ -24,6 +24,9 @@ async function boot(page, {telemetry = false, achievements = false, presence = f
         const url = new URL(route.request().url())
         const local = url.origin === new URL(test.info().project.use.baseURL || process.env.LAMPA_TEST_URL || 'http://127.0.0.1:18090').origin
         const json = (data, status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)})
+        if(local && url.pathname === '/runtime-config.js' && vidaa){
+            return route.fulfill({contentType:'application/javascript',body:'window.LampaRuntimeConfig={vidaa4kEnabled:true,vidaaBufferEnabled:true}'})
+        }
         if(local && url.pathname === '/runtime-config.js' && (telemetry || achievements || presence || typeof contentFiltering === 'boolean' || typeof trailersEnabled === 'boolean')){
             return route.fulfill({contentType:'application/javascript',body:'window.LampaRuntimeConfig=' + JSON.stringify({cubTelemetryEnabled:telemetry,cubAchievementsEnabled:achievements,cubPresenceEnabled:presence,builtinAdsEnabled:false,kinopoiskEnabled:false,contentFilteringEnabled:contentFiltering,trailersEnabled,shotsEnabled:false,seasonalEventsEnabled:false,postPlaybackReactionsEnabled:false})})
         }
@@ -338,4 +341,37 @@ test.afterEach(async({page},info)=>{
     if(info.status !== info.expectedStatus){
         await info.attach('page-state',{body:Buffer.from(await page.locator('body').innerText()),contentType:'text/plain'})
     }
+})
+
+test('VIDAA HLS diagnostics show measured rates and remember the next engine without reloading',async({page})=>{
+    await page.addInitScript(()=>Object.defineProperty(navigator,'userAgent',{value:navigator.userAgent+' Hisense VIDAA'}))
+    const s=await boot(page,{vidaa:true})
+    await page.waitForFunction(()=>window.Hls)
+    await page.evaluate(()=>{
+        const Base=window.Hls
+        window.Hls=class extends Base{
+            static isSupported(){return true}
+            loadSource(){window.fixtureStream=this}
+            attachMedia(){}
+        }
+        Lampa.Storage.set('player_hls_method','hlsjs')
+        Lampa.Player.play({launch_player:'inner',url:'https://fixture.invalid/movie.m3u8?secret=private'})
+        fixtureStream.trigger(Hls.Events.FRAG_LOADED,{frag:{type:'main',duration:4,stats:{loaded:3000000,loading:{start:0,end:500}}}})
+        $('.player-panel__playinfo').trigger('hover:enter')
+    })
+    const panel=page.locator('.playback-info')
+    await expect(panel).toBeVisible()
+    await expect(panel).toContainText('48.00 Mbps')
+    await expect(panel).toContainText('6.00 Mbps')
+    await expect(panel).not.toContainText('private')
+    await page.evaluate(()=>Lampa.Controller.move('right'))
+    await expect(panel).toContainText('Native HLS')
+    expect(await page.evaluate(()=>{
+        const info=Lampa.PlayerVideo.onlineInfo()
+        return [info.engine,Lampa.Storage.get(info.options.key)]
+    })).toEqual(['HLS.js','native'])
+    await page.evaluate(()=>Lampa.Controller.back())
+    await expect(panel).toBeHidden()
+    expect(s.requests.filter(url=>url.includes('fixture.invalid/movie'))).toEqual([])
+    expect(s.errors).toEqual([])
 })

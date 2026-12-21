@@ -2,6 +2,9 @@ const RuntimeConfig = typeof window !== 'undefined' && window.LampaRuntimeConfig
     ? window.LampaRuntimeConfig
     : {}
 
+const userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent
+const vidaa = /vidaa|odin\//i.test(userAgent) || (/hisense/i.test(userAgent) && !/android|google tv/i.test(userAgent))
+
 const CustomConfig = Object.freeze({
     buildName: 'Astronaut Lampa',
     cubTelemetryEnabled: RuntimeConfig.cubTelemetryEnabled === true,
@@ -17,6 +20,9 @@ const CustomConfig = Object.freeze({
         return RuntimeConfig.trailersEnabled !== false &&
             !(typeof window !== 'undefined' && window.lampa_settings?.disable_features?.trailers)
     },
+    vidaa4kEnabled: RuntimeConfig.vidaa4kEnabled === true && vidaa,
+    vidaaBufferEnabled: RuntimeConfig.vidaaBufferEnabled === true,
+    vidaaRecoveryEnabled: RuntimeConfig.vidaaRecoveryEnabled === true,
     seasonalEventsEnabled: RuntimeConfig.seasonalEventsEnabled === true,
     postPlaybackReactionsEnabled: RuntimeConfig.postPlaybackReactionsEnabled === true,
     cubWatchHistoryEnabled: RuntimeConfig.cubWatchHistoryEnabled !== false,

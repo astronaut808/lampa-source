@@ -778,6 +778,8 @@ function onHlsDiagnostic(event){
 
     if(kind == 'fragment_loaded'){
         attempt.hls.fragment_loaded_count++
+        attempt.hls.last_throughput_bps = event.throughput_bps || 0
+        attempt.hls.last_bitrate_bps = event.bitrate_bps || 0
         attempt.hls.last_fragment_duration_ms = Math.max(0, Math.round(Number(event.duration_ms) || 0))
         attempt.hls.last_fragment_bytes = Math.max(0, Math.round(Number(event.bytes) || 0))
     }
@@ -788,6 +790,9 @@ function onHlsDiagnostic(event){
             reason: safeLabel(event.reason || ''),
             fatal: event.fatal
         })
+    }
+    else if(kind == 'recovery'){
+        appendControlEvent(attempt, 'hls', {name: kind, reason: safeLabel(event.reason || '')})
     }
     else if(kind == 'level_switched'){
         attempt.hls.level_switch_count++

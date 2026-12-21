@@ -85,6 +85,13 @@ describe('playback metrics server contract', ()=>{
         expect(merged.diagnostics.checkpoints.at(-1).media_time_ms).toBe(4000000)
     })
 
+    it('preserves numeric segment rates only',()=>{
+        const hls={last_throughput_bps:48000000,last_bitrate_bps:6000000,url:'private'}
+        const normalized=normalizePlayback(report({diagnostics:{hls}})).diagnostics.hls
+        expect(normalized).toMatchObject({last_throughput_bps:48000000,last_bitrate_bps:6000000})
+        expect(normalized).not.toHaveProperty('url')
+    })
+
     it('filters summaries by device, engine, host, source and time', ()=>{
         let reports = [
             normalizePlayback(report()),

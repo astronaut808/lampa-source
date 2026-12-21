@@ -252,6 +252,8 @@ function normalizePlaybackDiagnostics(value){
             level_switch_count: number(hls.level_switch_count, 1000000),
             last_level: number(hls.last_level, 1000),
             last_fragment_duration_ms: number(hls.last_fragment_duration_ms),
+            last_throughput_bps: number(hls.last_throughput_bps, 10000000000),
+            last_bitrate_bps: number(hls.last_bitrate_bps, 10000000000),
             last_fragment_bytes: number(hls.last_fragment_bytes, 1000000000)
         },
         stalls: stalls.slice(-20).map(item=>({

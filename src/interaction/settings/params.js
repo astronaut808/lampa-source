@@ -664,6 +664,12 @@ select('player_scale_method',{
     'calculate': '#{settings_param_player_scale_method}',
 },'transform')
 
+select('vidaa_quality',{
+    'priority': '#{vidaa_priority}',
+    'fixed': '#{vidaa_fixed}',
+    'auto': 'Auto'
+},'priority')
+
 select('player_hls_method',{
     'application': '#{settings_param_player_hls_app}',
     'hlsjs': '#{settings_param_player_hls_js}',

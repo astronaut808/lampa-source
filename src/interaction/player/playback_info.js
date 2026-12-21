@@ -1,3 +1,6 @@
+import Storage from '../../core/storage/storage'
+import HlsStream from './video/hls'
+import {bufferedAhead, frameStats} from '../../utils/playback_observer'
 import Reguest from '../../utils/reguest'
 import Utils from '../../utils/utils'
 import Lang from '../../core/lang'
@@ -10,7 +13,7 @@ import SubsTorserver from './subtitles/torserver'
 import {languageName, codecName, channelLayout} from './track_info'
 
 /**
- * Информация о воспроизведении (только для торрентов).
+ * Информация о воспроизведении для TorrServer и онлайн-HLS на VIDAA.
  * Полупрозрачное окно поверх видео: вид потока TorrServer, файлы торрента,
  * видеодорожки и связанные с ними аудио и субтитры (кодеки, разрешение, битрейт).
  *
@@ -24,6 +27,7 @@ import {languageName, codecName, channelLayout} from './track_info'
 
 let html
 let body
+let onlineTimer
 let opened  = false
 let title
 let hint
@@ -75,6 +79,8 @@ function init(){
         toggle: ()=>{
             Controller.collectionSet(html)
         },
+        left: ()=> changeEngine(-1),
+        right: ()=> changeEngine(1),
         up: ()=> scroll(-1),
         down: ()=> scroll(1),
         enter: ()=> close(),
@@ -155,6 +161,7 @@ function close(restore){
     let was = opened
 
     opened = false
+    clearInterval(onlineTimer)
 
     abort()
     speedStop()
@@ -205,8 +212,50 @@ function request(url, success, fail, post, params, timeout = REQUEST_TIMEOUT){
     }, error=>finish(fail, error), post || false, params || {dataType: 'json'})
 }
 
+const engines = ['auto', 'native', 'hlsjs']
+
+function changeEngine(direction){
+    const info = Video.onlineInfo()
+    if(!opened || !info || !info.options.key) return
+    const index = engines.indexOf(info.options.engine)
+    info.options.engine = engines[(index + direction + engines.length) % engines.length]
+    Storage.set(info.options.key, info.options.engine, true)
+    drawOnline()
+}
+
+function drawOnline(){
+    const video = Video.video()
+    const info = Video.onlineInfo()
+    if(!info || !video) return close()
+    const frames = frameStats(video)
+    const fragment = HlsStream.fragment() || {}
+    const left = column(), right = column()
+    const position = body.scrollTop()
+    left.append(line(t('vidaa_engine'), info.engine))
+    const codec = HlsStream.videoCodec()
+    if(codec) left.append(line(t('playback_info_codec'), hlsCodecsText(codec)))
+    if(video.videoWidth) left.append(line(t('playback_info_video'), video.videoWidth + ' × ' + video.videoHeight))
+    left.append(line(t('torrent_item_bitrate'), bitrateText(fragment.bitrate_bps)))
+    left.append(line(t('playback_info_speed'), bitrateText(fragment.throughput_bps)))
+    right.append(line(t('title_buffer'), Utils.secondsToTimeHuman(bufferedAhead(video) / 1000)))
+    if(frames.supported) right.append(line(t('vidaa_dropped'), frames.dropped))
+    right.append(line(t('vidaa_waiting'), info.waiting))
+    right.append(line(t('vidaa_recoveries'), info.recoveries))
+    if(info.options.key){
+        hint.text(t('vidaa_engine_hint'))
+        const label = {auto:'Auto', native:'Native HLS', hlsjs:'HLS.js'}
+        left.append(line(t('vidaa_next_engine'), label[info.options.engine] || 'Auto'))
+    }
+    body.empty().append(left, right).scrollTop(position)
+}
+
 function load(){
     let data = Player.playdata()
+
+    if(data && !data.torrent_hash && Video.onlineInfo()){
+        onlineTimer = setInterval(drawOnline, 1000)
+        return drawOnline()
+    }
 
     if(!data || !data.torrent_hash || !Torserver.url()){
         body.empty().append(note(t('playback_info_nodata')))

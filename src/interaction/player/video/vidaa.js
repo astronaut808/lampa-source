@@ -1,0 +1,158 @@
+import CustomConfig from '../../../custom/config'
+import Storage from '../../../core/storage/storage'
+import Utils from '../../../utils/utils'
+import {sample, detectIssue} from '../../../utils/playback_observer'
+
+function profile(src, data, tv){
+    if(!CustomConfig.vidaa4kEnabled || !data || tv || data.iptv || data.tv || data.live || data.torrent_hash || data.trailer) return null
+    if(!/^https?:\/\//i.test(src)) return null
+
+    const link = document.createElement('a')
+    link.href = src
+    const key = link.host && !data.hls_type ? 'vidaa_engine_' + Utils.hash(link.host) : ''
+    return {
+        key,
+        engine: key ? Storage.get(key, 'auto') : 'auto',
+        mode: Storage.field('vidaa_quality') || 'priority',
+        buffer: CustomConfig.vidaaBufferEnabled,
+        recovery: CustomConfig.vidaaRecoveryEnabled
+    }
+}
+
+function chooseLevel(levels){
+    let best = -1
+    levels.forEach((level, index)=>{
+        if(level.height > 2160 || level.width > 4096 || !(level.width || level.height)) return
+        if(best < 0 || (level.width || level.height * 16/9) >= (levels[best].width || levels[best].height * 16/9)) best = index
+    })
+    return best
+}
+
+// One network restart and one decoder reattachment per source, independent of telemetry.
+function monitor(hls, video, src, callbacks){
+    let samples = [], previous = '', network = false, media = false, closed = false
+    let pending, deadline, attached, paused = false
+    const active = ()=>!closed && callbacks.current()
+    const blocked = ()=>document.hidden || video.seeking || video.ended || video.rewind || callbacks.busy() ||
+        document.pictureInPictureElement === video || hls.levels.some(level=>level.details && level.details.live)
+
+    function cancel(){
+        clearTimeout(pending)
+        clearTimeout(deadline)
+        pending = deadline = null
+        if(attached) hls.off(Hls.Events.MEDIA_ATTACHED, attached)
+        attached = null
+        samples = []
+        previous = ''
+    }
+
+    function destroy(){
+        closed = true
+        cancel()
+        clearInterval(timer)
+        video.removeEventListener('playing', playing)
+    }
+
+    function fail(){
+        if(!active()) return
+        destroy()
+        callbacks.error('HLS recovery failed', true)
+    }
+
+    function recover(kind, fatal = true){
+        if(!active() || paused || blocked() || hls.media !== video) return false
+        if(pending || attached) return true
+        const decoder = kind === 'media'
+        const manifest = kind === 'manifest'
+        if(decoder ? media : network) return false
+        if(!manifest && (video.paused || !(video.currentTime > 0) || !isFinite(video.duration))) return false
+
+        const position = video.currentTime
+        const audio = hls.audioTrack, subtitle = hls.subtitleTrack
+        if(decoder) media = true
+        else network = true
+
+        cancel()
+        pending = setTimeout(()=>{
+            pending = null
+            if(!active()) return
+            // A consumed fatal error still needs a source after Pause, but must not autoplay.
+            if(paused && !fatal) return
+            if(blocked() || hls.media !== video || (!manifest && video.paused && !paused)){
+                if(fatal) fail()
+                return
+            }
+            callbacks.diagnostic({kind:'recovery', reason:kind})
+            if(!active()) return
+            if(!paused) deadline = setTimeout(()=>{
+                if(!active()) return
+                if(blocked() || (!manifest && video.paused && !attached)) cancel()
+                else fail()
+            }, 15000)
+            try{
+                if(manifest) return hls.loadSource(src)
+                hls.stopLoad()
+                if(!active()) return
+                if(!decoder) return hls.startLoad(video.currentTime)
+
+                callbacks.reattach()
+                hls.detachMedia()
+                if(!active()) return
+                attached = ()=>{
+                    attached = null
+                    if(!active() || hls.media !== video) return
+                    hls.startLoad(position)
+                    if(!active()) return
+                    if(audio >= 0 && hls.audioTrack !== audio) hls.audioTrack = audio
+                    if(subtitle >= 0 && hls.subtitleTrack !== subtitle) hls.subtitleTrack = subtitle
+                    if(!paused && !document.hidden && active()) callbacks.play()
+                    else cancel()
+                }
+                hls.once(Hls.Events.MEDIA_ATTACHED, attached)
+                hls.attachMedia(video)
+            }
+            catch(e){ fail() }
+        }, 0)
+        return true
+    }
+
+    function tick(){
+        if(!active() || paused || hls.media !== video || blocked() || video.paused || !isFinite(video.duration) || video.currentTime <= 0){
+            samples = []
+            previous = ''
+            return
+        }
+        samples.push(sample(video, Date.now()))
+        if(samples.length > 4) samples.shift()
+        if(samples.length < 4) return
+        let issue = detectIssue(samples)
+        if(issue && issue === previous && !deadline){
+            const kind = issue === 'buffer_starvation' ? 'network' : 'media'
+            if(!recover(kind, false)) fail()
+            return
+        }
+        previous = issue
+        samples = [samples[samples.length - 1]]
+    }
+
+    const timer = setInterval(tick, 1000)
+    function playing(){
+        paused = false
+        if(deadline && !attached) cancel()
+    }
+    video.addEventListener('playing', playing)
+
+    return {
+        recover,
+        canPlay: ()=>!paused,
+        pause(){
+            paused = true
+            clearTimeout(deadline)
+            deadline = null
+            if(!attached && !pending) cancel()
+        },
+        destroy
+    }
+}
+
+export default {profile, chooseLevel, monitor}

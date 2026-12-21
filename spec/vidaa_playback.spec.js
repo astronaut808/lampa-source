@@ -1,0 +1,225 @@
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
+import {loadBrowserModule} from './helpers/browser_module'
+import {sample,detectIssue} from '../src/utils/playback_observer'
+
+const url='https://cdn.invalid/movie.m3u8?secret=private'
+function setup({enabled=true,ua='Hisense VIDAA',mode='priority',buffer=true,recovery=false,data={},tv=false,engine='auto'}={}){
+    const window={LampaRuntimeConfig:{vidaa4kEnabled:enabled,vidaaBufferEnabled:buffer,vidaaRecoveryEnabled:recovery}}
+    const CustomConfig=loadBrowserModule('src/custom/config.js',{window,navigator:{userAgent:ua}})
+    const document={createElement:()=>({set href(value){this.host=new URL(value).host}})}
+    const Storage={get:()=>engine,field:key=>({video_quality_default:1080,vidaa_quality:mode,player_hls_method:'hlsjs'})[key]}
+    const events={}
+    const video={currentTime:42,duration:120,readyState:2,paused:false,videoWidth:3840,videoHeight:2160,
+        buffered:{length:0},canPlayType:()=> 'probably',addEventListener:(k,fn)=>events[k]=fn, removeEventListener:k=>delete events[k]}
+    let instance
+    class Hls {
+        static Events={ERROR:'error',MANIFEST_PARSED:'parsed',MANIFEST_LOADED:'loaded',MEDIA_ATTACHED:'attached',FRAG_LOADED:'fragment',
+            LEVEL_SWITCHED:'switch',SUBTITLE_TRACKS_UPDATED:'tracks',CUES_PARSED:'cues'}
+        static ErrorTypes={NETWORK_ERROR:'network',MEDIA_ERROR:'media'}
+        static ErrorDetails={MANIFEST_LOAD_ERROR:'manifest',MANIFEST_LOAD_TIMEOUT:'timeout',MANIFEST_PARSING_ERROR:'parse'}
+        static isSupported=()=>true
+        constructor(config){
+            instance=this
+            this.config=config
+            this.handlers={}
+            this.levels=[1080,2160,4320].map(height=>({height,url:[height+'.m3u8']}))
+            this.audioTracks=[]
+            this.subtitleTracks=[]
+            this.manualLevel=-1
+            this.audioTrack=1
+            this.subtitleTrack=2
+        }
+        set currentLevel(level){this.manualLevel=level}
+        get currentLevel(){return this.manualLevel<0 ? 0 : this.manualLevel}
+        on(k,fn){this.handlers[k]=fn}
+        once(k,fn){this.on(k,(...args)=>{delete this.handlers[k];fn(...args)})}
+        off(k){delete this.handlers[k]}
+        emit(k,e){this.handlers[k]?.(k,e)}
+        attachMedia(v){this.media=v}
+        detachMedia(){this.media=null;this.audioTrack=this.subtitleTrack=-1}
+        startLoad=vi.fn()
+        stopLoad=vi.fn()
+        loadSource=vi.fn()
+        destroy=vi.fn()
+    }
+    const deps={CustomConfig,Storage,document,Hls,sample,detectIssue,Utils:{hash:value=>value},
+        Platform:{chromeVersion:()=>100,is:()=>false},setInterval,clearInterval,setTimeout,clearTimeout,Date}
+    const Vidaa=loadBrowserModule('src/interaction/player/video/vidaa.js',deps)
+    const stream=loadBrowserModule('src/interaction/player/video/hls.js',{...deps,Vidaa})
+    const choice=stream.shouldUseProgram(video,data,url,tv)
+    const callbacks={play:vi.fn(),current:vi.fn(()=>true),busy:vi.fn(()=>false),reattach:vi.fn(),error:vi.fn(),load:vi.fn(),levels:vi.fn(),diagnostic:vi.fn()}
+    if(choice.use_program) stream.createProgram(url,video,data,callbacks,choice.options)
+    else stream.createParser(url,data,callbacks,choice.options)
+    return {stream,choice,video,document,callbacks,hls:instance,events}
+}
+
+beforeEach(()=>vi.useFakeTimers())
+afterEach(()=>{vi.clearAllTimers();vi.useRealTimers()})
+
+describe('VIDAA HLS profile',()=>{
+    it.each([{enabled:false},{enabled:'true'},{ua:'Chrome'},{ua:'Android Hisense Google TV'},{tv:true},{data:{torrent_hash:'fixture'}},
+        {data:{live:true}},{data:{iptv:true}},{data:{trailer:true}}])('keeps existing defaults for %j',options=>{
+        const {choice,hls}=setup({...options,recovery:true})
+        expect(choice.options).toBeNull()
+        expect(hls.config.maxBufferLength).toBeUndefined()
+        expect(hls.config.autoStartLoad).toBeUndefined()
+        hls.emit('parsed')
+        expect(hls.manualLevel).toBe(0)
+        expect(vi.getTimerCount()).toBe(0)
+    })
+    it('starts at 2160p without locking ABR and remembers only manual selections',()=>{
+        const {hls,stream}=setup()
+        hls.emit('parsed')
+        expect(hls.config).toMatchObject({backBufferLength:15,maxBufferLength:40,maxMaxBufferLength:60,maxBufferSize:104857600})
+        expect(hls.startLevel).toBe(1)
+        expect(hls.autoLevelCapping).toBe(1)
+        hls.levels[1].bitrate=40000000
+        hls.emit('switch',{level:1})
+        expect(hls.config.maxBufferLength).toBe(20)
+        expect(hls.startLoad).toHaveBeenCalledWith(-1)
+        expect(stream.currentLevel()).toBe(-1)
+        const {levels,current}=stream.buildLevels()
+        expect(current).toBe('AUTO')
+        levels[1].enabled=true
+        expect(stream.currentLevel()).toBe(0)
+        levels[0].enabled=true
+        expect(hls.manualLevel).toBe(-1)
+        expect(stream.currentLevel()).toBe(-1)
+    })
+    it('leaves automatic start selection and stock buffer alone when requested',()=>{
+        const {hls}=setup({mode:'auto',buffer:false})
+        hls.emit('parsed')
+        expect(hls.startLevel).toBeUndefined()
+        expect(hls.config.maxBufferLength).toBeUndefined()
+        expect(hls.manualLevel).toBe(-1)
+    })
+    it('fixed mode selects 4K below 8K and leaves manual quality available',()=>{
+        const {hls,stream}=setup({mode:'fixed'})
+        hls.emit('parsed')
+        expect(hls.loadLevel).toBe(1)
+        expect(stream.buildLevels().levels).toHaveLength(3)
+    })
+    it('keeps native master adaptive and honours plugin engine overrides',()=>{
+        const {hls,callbacks,choice}=setup({data:{hls_type:'native'},engine:'hlsjs'})
+        expect(choice.options.key).toBe('')
+        hls.emit('loaded')
+        expect(callbacks.load).toHaveBeenCalledWith(url)
+        expect(callbacks.levels.mock.calls[0][1]).toBe('AUTO')
+        const fixed=setup({engine:'native',mode:'fixed'})
+        fixed.hls.emit('loaded')
+        expect(fixed.callbacks.load).toHaveBeenCalledWith('2160.m3u8')
+        expect(fixed.choice.options.key).toBe('vidaa_engine_cdn.invalid')
+    })
+    it('separates download speed from segment bitrate and ignores audio, init and stale events',()=>{
+        const {hls,callbacks,stream}=setup()
+        const stats={loaded:3000000,loading:{start:0,end:500}}
+        hls.emit('fragment',{frag:{type:'main',duration:4,stats,url}})
+        expect(stream.fragment()).toEqual({kind:'fragment_loaded',bytes:3000000,duration_ms:500,bitrate_bps:6000000,throughput_bps:48000000})
+        hls.emit('fragment',{frag:{type:'audio',stats}})
+        hls.emit('fragment',{frag:{sn:'initSegment',stats}})
+        stream.destroy()
+        hls.emit('fragment',{frag:{stats}})
+        expect(callbacks.diagnostic).toHaveBeenCalledOnce()
+        expect(stream.fragment()).toBeNull()
+    })
+})
+
+describe('bounded recovery',()=>{
+    it('retries the manifest once, even before first playback',()=>{
+        const {hls,video,callbacks}=setup({recovery:true})
+        video.currentTime=0
+        video.paused=true
+        const failure={type:'network',details:'manifest',fatal:true}
+        hls.emit('error',failure)
+        vi.advanceTimersByTime(1)
+        expect(hls.loadSource).toHaveBeenCalledTimes(2)
+        hls.emit('error',failure)
+        vi.advanceTimersByTime(16000)
+        expect(callbacks.error).toHaveBeenCalledOnce()
+    })
+    it('requires sustained starvation, then restarts once at current time',()=>{
+        const {hls,events,stream}=setup({recovery:true})
+        vi.advanceTimersByTime(6000)
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        vi.advanceTimersByTime(1100)
+        expect(hls.startLoad).toHaveBeenCalledWith(42)
+        events.playing()
+        vi.advanceTimersByTime(20000)
+        expect(hls.startLoad).toHaveBeenCalledOnce()
+        stream.destroy()
+        expect(vi.getTimerCount()).toBe(0)
+    })
+    it.each(['paused','seeking','ended','rewind','hidden','pip','live','stale'])('ignores %s',kind=>{
+        const {hls,video,document,callbacks}=setup({recovery:true})
+        if(kind==='hidden') document.hidden=true
+        else if(kind==='pip') document.pictureInPictureElement=video
+        else if(kind==='live') hls.levels[0].details={live:true}
+        else if(kind==='stale') callbacks.current.mockReturnValue(false)
+        else video[kind]=true
+        vi.advanceTimersByTime(16000)
+        expect(hls.stopLoad).not.toHaveBeenCalled()
+    })
+    it('restores position and tracks after decoder failure without overriding pause',()=>{
+        const {hls,stream,callbacks,video}=setup({recovery:true})
+        hls.emit('error',{type:'media',details:'decode',fatal:true})
+        vi.advanceTimersByTime(1)
+        expect(callbacks.reattach).toHaveBeenCalledOnce()
+        stream.pauseRecovery()
+        video.paused=true
+        hls.emit('attached')
+        expect(hls.startLoad).toHaveBeenCalledWith(42)
+        expect([hls.audioTrack,hls.subtitleTrack]).toEqual([1,2])
+        vi.advanceTimersByTime(16000)
+        expect(callbacks.play).not.toHaveBeenCalled()
+        expect(callbacks.error).not.toHaveBeenCalled()
+    })
+    it('does not swallow a fatal failure when a retry becomes impossible',()=>{
+        const {hls,document,callbacks}=setup({recovery:true})
+        hls.emit('error',{type:'network',details:'manifest',fatal:true})
+        document.hidden=true
+        vi.advanceTimersByTime(16000)
+        expect(callbacks.error).toHaveBeenCalledOnce()
+        expect(hls.loadSource).toHaveBeenCalledOnce()
+    })
+    it('reconnects a frozen decoder with buffered video and preserves its position',()=>{
+        const {video,hls,callbacks,events}=setup({recovery:true})
+        video.webkitDecodedFrameCount=72
+        video.readyState=4
+        video.buffered={length:1,start:()=>0,end:()=>60}
+        vi.advanceTimersByTime(7100)
+        expect(callbacks.reattach).toHaveBeenCalledOnce()
+        hls.emit('attached')
+        expect(hls.startLoad).toHaveBeenCalledWith(42)
+        expect(callbacks.play).toHaveBeenCalledOnce()
+        events.playing()
+    })
+    it('forwards a timeout once even if the source remains stalled',()=>{
+        const {callbacks}=setup({recovery:true})
+        vi.advanceTimersByTime(60000)
+        expect(callbacks.error).toHaveBeenCalledOnce()
+    })
+    it.each([0,1])('does not autoplay after pause during manifest retry at %d ms',delay=>{
+        const {hls,stream,callbacks}=setup({recovery:true})
+        hls.emit('error',{type:'network',details:'manifest',fatal:true})
+        if(delay) vi.advanceTimersByTime(delay)
+        stream.pauseRecovery()
+        vi.advanceTimersByTime(1)
+        expect(hls.loadSource).toHaveBeenCalledTimes(2)
+        hls.emit('loaded')
+        vi.advanceTimersByTime(16000)
+        expect(callbacks.play).not.toHaveBeenCalled()
+        expect(callbacks.error).not.toHaveBeenCalled()
+    })
+    it('cancels work on close and rejects callbacks from old sources',()=>{
+        const {stream,hls,callbacks}=setup({recovery:true})
+        stream.recoverMedia()
+        vi.advanceTimersByTime(1)
+        stream.destroy()
+        hls.emit('attached')
+        hls.emit('loaded')
+        vi.advanceTimersByTime(30000)
+        expect(callbacks.play).not.toHaveBeenCalled()
+        expect(callbacks.error).not.toHaveBeenCalled()
+        expect(vi.getTimerCount()).toBe(0)
+    })
+})
