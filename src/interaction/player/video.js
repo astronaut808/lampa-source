@@ -61,7 +61,7 @@ let click_timer
 let pause_timer
 
 function diagnostic(channel, data){
-    if(online && (channel === 'command' || channel === 'media' || data?.kind === 'recovery')) online.smoothness.reset()
+    if(online && (channel === 'command' || channel === 'media' || data?.kind === 'recovery')) online.smoothness.resetControl()
     listener.send('astronaut:' + channel, data || {})
 }
 
@@ -184,7 +184,7 @@ function bind(){
     video.addEventListener("waiting", function (){
         loader(true)
 
-        if(online && this === video) online.smoothness.reset()
+        if(online && this === video) online.smoothness.resetFrames()
         if(online && this === video && online.started && !video.seeking && !video.paused) online.waiting++
         listener.send('astronaut:waiting', {})
     })
@@ -193,7 +193,7 @@ function bind(){
     video.addEventListener("playing", function (){
         if(online && this === video){
             online.started = true
-            online.smoothness.reset()
+            online.smoothness.resetFrames()
         }
         loader(false)
 
@@ -721,7 +721,7 @@ function loader(status){
                         }
                         if(generation === sourceGeneration) load(url)
                     },
-                    error: (msg, fatal) => listener.send('error', {error: msg, fatal}),
+                    error: (msg, fatal) => listener.send('error', {error: msg, fatal, hls: true}),
                     subtitles: (subs) => listener.send('subs', {subs}),
                     diagnostic: (data)=>{
                         if(online && data.kind === 'recovery') online.recoveries++

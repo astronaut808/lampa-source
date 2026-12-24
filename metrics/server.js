@@ -224,12 +224,30 @@ function normalizePlaybackControlEvent(value){
     }
 }
 
+function normalizeHlsError(value){
+    if(!value || typeof value !== 'object' || typeof value.fatal !== 'boolean') return null
+    const result = {
+        at_ms: number(value.at_ms),
+        details: typeof value.details === 'string' && /^[a-zA-Z0-9_-]{1,50}$/.test(value.details) ? value.details : '',
+        fatal: value.fatal
+    }
+    for(const key of ['control_active', 'paused', 'seeking']){
+        if(typeof value[key] === 'boolean') result[key] = value[key]
+    }
+    for(const key of ['media_time_ms', 'buffer_ahead_ms', 'gap_ms', 'ready_state']){
+        const maximum = key === 'ready_state' ? 4 : 86400000
+        if(Number.isInteger(value[key]) && value[key] >= 0 && value[key] <= maximum) result[key] = value[key]
+    }
+    return result
+}
+
 function normalizeVidaa(value){
     const smoothness = value.smoothness || {}
     const measured = (input, maximum)=>Number.isFinite(input) && input >= 0 && input <= maximum ? input : null
     const source = choice(smoothness.source, ['presented', 'quality'], '')
     const fps = source ? measured(smoothness.fps, 240) : null
     const gaps = measured(smoothness.gaps, 1000000)
+    const stops = measured(smoothness.clock_stops, 1000000)
     return {
         mode: choice(value.mode, ['priority', 'fixed', 'auto'], ''),
         buffer: value.buffer === true,
@@ -243,7 +261,9 @@ function normalizeVidaa(value){
             max_gap_ms: gaps == null ? null : measured(smoothness.max_gap_ms, 499),
             delayed_callbacks: number(smoothness.delayed_callbacks, 1000000),
             late_ticks: measured(smoothness.late_ticks, 1000000),
-            max_tick_lag_ms: measured(smoothness.max_tick_lag_ms, 86400000)
+            max_tick_lag_ms: measured(smoothness.max_tick_lag_ms, 86400000),
+            clock_stops: Number.isInteger(stops) ? stops : null,
+            max_clock_stop_ms: Number.isInteger(stops) ? measured(smoothness.max_clock_stop_ms, 86400000) : null
         }
     }
 }
@@ -274,6 +294,8 @@ function normalizePlaybackDiagnostics(value){
         hls: {
             fragment_loaded_count: number(hls.fragment_loaded_count, 1000000),
             error_count: number(hls.error_count, 1000000),
+            warning_count: number(hls.warning_count, 1000000),
+            error_events: Array.isArray(hls.error_events) ? hls.error_events.slice(-10).map(normalizeHlsError).filter(Boolean) : [],
             level_switch_count: number(hls.level_switch_count, 1000000),
             last_level: number(hls.last_level, 1000),
             last_fragment_duration_ms: number(hls.last_fragment_duration_ms),

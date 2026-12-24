@@ -162,6 +162,95 @@ beforeEach(()=>vi.useFakeTimers())
 afterEach(()=>{vi.clearAllTimers();vi.useRealTimers()})
 
 describe('VIDAA playback reports', ()=>{
+    it('captures HLS warning and fatal state before the next sample without overwriting playback errors', ()=>{
+        const s = setup({engine:'hls', vidaa:{mode:'fixed'}})
+        s.start()
+        const video = s.Video.video()
+        const callbacks = s.hls.createProgram.mock.calls[0][3]
+        video.currentTime = 10
+        video.buffered = {length:2, start:i=>[0,13][i], end:i=>[11,20][i]}
+        video.readyState = 2
+        video.seeking = true
+        const warning = ()=>{
+            callbacks.diagnostic({kind:'error',details:'bufferStalledError',fatal:false,reason:'https://secret'})
+            callbacks.error('warning', false)
+        }
+        warning()
+        video.currentTime = 15
+        video.seeking = false
+        video.readyState = 4
+        vi.advanceTimersByTime(30000)
+        const playing = s.reports.at(-1)
+        expect(playing.outcome).toBe('playing')
+        expect(playing.events).toMatchObject({error:'', fatal:false})
+        expect(playing.diagnostics.hls).toMatchObject({error_count:1, warning_count:1, error_events:[{
+            at_ms:0, details:'bufferStalledError', fatal:false, media_time_ms:10000, buffer_ahead_ms:1000,
+            gap_ms:2000, seeking:true, paused:false, ready_state:2, control_active:true
+        }]})
+        callbacks.diagnostic({kind:'error',details:'fragLoadError',fatal:true})
+        callbacks.error('fatal failure',true)
+        warning()
+        vi.advanceTimersByTime(30000)
+        const failed = s.reports.at(-1)
+        expect(failed.outcome).toBe('error')
+        expect(failed.events).toMatchObject({error:'fatal failure',fatal:true})
+        expect(failed.diagnostics.hls.error_events[1]).toMatchObject({fatal:true,media_time_ms:15000,buffer_ahead_ms:5000})
+        s.Player.close()
+    })
+
+    it('retains the legacy error path for non-HLS failures', ()=>{
+        const s = setup()
+        s.start()
+        s.Video.listener.send('error',{error:'device error',fatal:false})
+        expect(s.reports.at(-1)).toMatchObject({outcome:'error',events:{error:'device error',fatal:false}})
+        s.Player.close()
+    })
+
+    it('keeps real media errors and partial HLS snapshots when buffered ranges are unavailable', ()=>{
+        const s = setup({engine:'hls'})
+        s.start()
+        const video = s.Video.video()
+        const callbacks = s.hls.createProgram.mock.calls[0][3]
+        video.error = {code:2, message:'network'}
+        video.emit('error')
+        video.currentTime = 6
+        Object.defineProperty(video, 'buffered', {configurable:true, get(){throw new Error('unavailable')}})
+        callbacks.diagnostic({kind:'error',details:'https://secret',fatal:false})
+        callbacks.error('warning', false)
+        Object.defineProperty(video, 'buffered', {value:{length:0}})
+        vi.advanceTimersByTime(30000)
+        const report = s.reports.at(-1)
+        expect(report).toMatchObject({outcome:'error',events:{error:'code [2] details [NETWORK]',fatal:true}})
+        expect(report.diagnostics.hls.error_events).toEqual([{
+            at_ms:0, details:'', fatal:false, media_time_ms:6000, ready_state:4, seeking:false, paused:false, control_active:true
+        }])
+        s.Player.close()
+    })
+
+    it('retains a confirmed clock stop across waiting and playing with silent frame counters', ()=>{
+        const s = setup({engine:'hls', vidaa:{mode:'fixed'}})
+        s.start()
+        const video = s.Video.video()
+        video.playbackRate = 1
+        video.getVideoPlaybackQuality = ()=>({totalVideoFrames:0,droppedVideoFrames:0})
+        for(let i=0;i<24;i++){
+            video.currentTime += 0.25
+            vi.advanceTimersByTime(250)
+        }
+        video.readyState = 1
+        video.emit('waiting')
+        vi.advanceTimersByTime(1000)
+        video.readyState = 4
+        video.emit('playing')
+        video.currentTime += 0.25
+        vi.advanceTimersByTime(250)
+        s.Player.close()
+        expect(s.reports.at(-1).diagnostics.vidaa.smoothness).toMatchObject({
+            clock_stops:1, max_clock_stop_ms:1000, fps:null, dropped:null, gaps:null
+        })
+        expect(vi.getTimerCount()).toBe(0)
+    })
+
     it.each(['mp4','fallback'])('clears stale VIDAA data after %s switches within the attempt', target=>{
         const s = setup({engine:'hls', vidaa:{mode:'fixed',buffer:true,recovery:true}})
         s.start()

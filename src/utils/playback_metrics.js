@@ -21,6 +21,7 @@ const STALL_REPORT_DELAY = 2000
 const HEARTBEAT_INTERVAL = 30000
 const CONTROL_GRACE_MS = 5000
 const CONTROL_EVENT_LIMIT = 80
+const HLS_ERROR_LIMIT = 10
 const CHECKPOINT_WINDOW = 30
 
 let attempt = null
@@ -630,6 +631,8 @@ function beginAttempt(data){
         hls: {
             fragment_loaded_count: 0,
             error_count: 0,
+            warning_count: 0,
+            error_events: [],
             level_switch_count: 0,
             last_level: 0,
             last_fragment_duration_ms: 0,
@@ -724,7 +727,7 @@ function onStalled(){
 }
 
 function onError(event){
-    if(!attempt) return
+    if(!attempt || (event?.hls && event.fatal === false)) return
 
     attempt.error = event && event.error ? String(event.error) : 'unknown'
     attempt.fatal = Boolean(event && event.fatal)
@@ -787,6 +790,50 @@ function onEngine(event){
     })
 }
 
+function hlsErrorSnapshot(current, event){
+    const now = timestamp()
+    const label = value=>typeof value === 'string' && /^[a-zA-Z0-9_-]{1,50}$/.test(value) ? value : ''
+    const result = {
+        at_ms: Math.max(0, Math.min(86400000, now - current.started_at)),
+        details: label(event.details),
+        fatal: Boolean(event.fatal),
+        control_active: now < current.control_grace_until
+    }
+    const video = videoElement()
+    if(!video) return result
+
+    const milliseconds = seconds=>Number.isFinite(seconds) && seconds >= 0 ? Math.min(86400000, Math.round(seconds * 1000)) : null
+    try{
+        const ready = video.readyState
+        if(Number.isInteger(ready) && ready >= 0 && ready <= 4) result.ready_state = ready
+        for(const key of ['seeking', 'paused']){
+            const value = video[key]
+            if(typeof value === 'boolean') result[key] = value
+        }
+        const position = video.currentTime
+        result.media_time_ms = milliseconds(position)
+        if(result.media_time_ms == null) return result
+
+        const ranges = video.buffered
+        if(!ranges || !Number.isInteger(ranges.length) || ranges.length < 0) return result
+        let ahead = 0
+        for(let i = 0; i < Math.min(ranges.length, 32); i++){
+            const start = ranges.start(i)
+            const end = ranges.end(i)
+            if(!Number.isFinite(start) || !Number.isFinite(end) || end < start) return result
+            if(start > position){
+                result.gap_ms = milliseconds(start - position - ahead)
+                break
+            }
+            if(end >= position) ahead = Math.max(ahead, end - position)
+            if(i === 31 && ranges.length > 32 && !ahead) return result
+        }
+        result.buffer_ahead_ms = milliseconds(ahead)
+    }
+    catch(e){}
+    return result
+}
+
 function onHlsDiagnostic(event){
     if(!attempt) return
 
@@ -801,10 +848,13 @@ function onHlsDiagnostic(event){
         attempt.hls.last_fragment_bytes = Math.max(0, Math.round(Number(event.bytes) || 0))
     }
     else if(kind == 'error'){
+        const snapshot = hlsErrorSnapshot(attempt, event)
         attempt.hls.error_count++
+        if(!snapshot.fatal) attempt.hls.warning_count++
+        attempt.hls.error_events.push(snapshot)
+        if(attempt.hls.error_events.length > HLS_ERROR_LIMIT) attempt.hls.error_events.shift()
         appendControlEvent(attempt, 'hls', {
-            name: firstSafeLabel([event.details, kind]),
-            reason: safeLabel(event.reason || ''),
+            name: snapshot.details || kind,
             fatal: event.fatal
         })
     }

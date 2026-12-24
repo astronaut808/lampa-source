@@ -2,7 +2,7 @@ import {describe, expect, it, vi} from 'vitest'
 import {loadBrowserModule} from './helpers/browser_module'
 
 function setup(){
-    let now = 0, tick, callback, visibility, started = true
+    let now = 0, tick, probe, callback, visibility, started = true
     const document = {
         hidden:false,
         addEventListener:(name, fn)=>visibility = fn,
@@ -11,7 +11,11 @@ function setup(){
     const clearInterval = vi.fn()
     const create = loadBrowserModule('src/utils/playback_smoothness.js', {
         document, performance:{now:()=>now}, clearInterval,
-        setInterval:fn=>{tick = fn; return 1}
+        setInterval:(fn, interval)=>{
+            if(interval === 250){probe = fn; return 2}
+            tick = fn
+            return 1
+        }
     })
     const quality = {totalVideoFrames:0, droppedVideoFrames:0}
     const video = {
@@ -28,15 +32,103 @@ function setup(){
         quality.droppedVideoFrames = dropped
         tick()
     }
+    function step(advance = 250, interval = 250){
+        now += interval
+        video.currentTime += advance / 1000
+        probe()
+    }
     function present(offset, count, mediaTime, delay=1){
         const presentationTime = now + offset
         callback(presentationTime + delay, {presentationTime, presentedFrames:count, mediaTime})
     }
-    return {video, document, visibility, observer, second, present, clearInterval,
+    return {video, document, visibility, observer, second, step, probe, present, clearInterval,
         stop:()=>{started=false}, pending:()=>callback}
 }
 
 describe('VIDAA cadence', ()=>{
+    it('measures confirmed media clock stops without inferring frame drops', ()=>{
+        const s = setup()
+        for(let i=0;i<13;i++) s.step()
+        expect(s.observer.state.clock_stops).toBe(0)
+        for(let i=0;i<4;i++) s.step(0)
+        expect(s.observer.state.clock_stops).toBe(0)
+        s.step()
+        for(let i=0;i<3;i++) s.step(0)
+        s.step()
+        expect(s.observer.state).toMatchObject({clock_stops:2, max_clock_stop_ms:1000, fps:null, dropped:null, gaps:null})
+    })
+
+    it.each([50, 200])('detects stops starting %i ms after the preceding sample', phase=>{
+        for(const duration of [1000, 2000, 5000]){
+            const s = setup()
+            for(let i=0;i<24;i++) s.step()
+            s.step(phase)
+            for(let i=250;i<duration;i+=250) s.step(0)
+            s.step(250 - phase)
+            s.step()
+            expect(s.observer.state).toMatchObject({clock_stops:1, max_clock_stop_ms:duration})
+        }
+    })
+
+    it('requires normal progress after a partial restart and rejects a jump', ()=>{
+        const s = setup()
+        for(let i=0;i<24;i++) s.step()
+        for(let i=0;i<4;i++) s.step(0)
+        s.step(50)
+        expect(s.observer.state.clock_stops).toBe(0)
+        s.step(1000)
+        s.step()
+        expect(s.observer.state.clock_stops).toBe(0)
+    })
+
+    it.each(['paused','seeking','hidden','control','delay','jump','ended'])('discards an interrupted clock window on %s', reason=>{
+        const s = setup()
+        for(let i=0;i<13;i++) s.step()
+        for(let i=0;i<3;i++) s.step(0)
+        if(reason === 'hidden'){s.document.hidden = true; s.visibility()}
+        else if(reason === 'control') s.observer.reset()
+        else if(reason === 'delay') s.step(0, 500)
+        else if(reason === 'jump') s.step(3000)
+        else s.video[reason] = true
+        s.step(0)
+        s.document.hidden = s.video.paused = s.video.seeking = s.video.ended = false
+        s.step()
+        expect(s.observer.state.clock_stops).toBe(0)
+    })
+
+    it('does not count startup or a whole-second quantized clock', ()=>{
+        const s = setup()
+        for(let i=0;i<8;i++) s.step(0)
+        for(let i=0;i<40;i++) s.step(i%4 === 3 ? 1000 : 0)
+        expect(s.observer.state.clock_stops).toBeNull()
+    })
+
+    it('excludes the control grace period and rearms only on sustained progress', ()=>{
+        const s = setup()
+        for(let i=0;i<13;i++) s.step()
+        s.observer.resetControl()
+        for(let i=0;i<13;i++) s.step()
+        for(let i=0;i<4;i++) s.step(0)
+        s.step()
+        expect(s.observer.state.clock_stops).toBe(0)
+        for(let i=0;i<13;i++) s.step()
+        for(let i=0;i<3;i++) s.step(0)
+        s.step()
+        expect(s.observer.state.clock_stops).toBe(1)
+    })
+
+    it('discards an incomplete stop when currentTime becomes unavailable', ()=>{
+        const s = setup()
+        for(let i=0;i<13;i++) s.step()
+        for(let i=0;i<3;i++) s.step(0)
+        const position = s.video.currentTime
+        Object.defineProperty(s.video, 'currentTime', {configurable:true, get(){throw new Error('unavailable')}})
+        expect(()=>s.probe()).not.toThrow()
+        Object.defineProperty(s.video, 'currentTime', {value:position, writable:true})
+        s.step()
+        expect(s.observer.state.clock_stops).toBe(0)
+    })
+
     it('treats zero-only APIs as unavailable even after a callback', ()=>{
         const s = setup()
         for(let i=0;i<4;i++) s.second()
@@ -86,6 +178,7 @@ describe('VIDAA cadence', ()=>{
         expect(s.observer.state).toMatchObject({fps:null, gaps:null})
         if(reason === 'destroy'){
             expect(s.clearInterval).toHaveBeenCalledWith(1)
+            expect(s.clearInterval).toHaveBeenCalledWith(2)
             expect(s.document.removeEventListener).toHaveBeenCalledWith('visibilitychange',s.visibility)
             expect(s.video.cancelVideoFrameCallback).toHaveBeenCalledWith(0)
         }
