@@ -35,13 +35,14 @@ function node(){
     return result
 }
 
-function setup({engine = 'native', normalization = false, gst = false, deferredHls = false} = {}){
+function setup({vidaa, engine = 'native', normalization = false, gst = false, deferredHls = false} = {}){
     const root = node(), videoRoot = node(), display = node(), body = node()
     const subtitlesRoot = node()
     videoRoot.find = selector=>selector === '.player-video__display' ? display : selector === '.player-video__subtitles' ? subtitlesRoot : node()
     const videos = [], reports = [], settings = {player_normalization: normalization}
     const document = {
         hidden: false, pictureInPictureElement: null,
+        addEventListener:vi.fn(), removeEventListener:vi.fn(),
         exitPictureInPicture: vi.fn(async()=>{document.pictureInPictureElement = null}),
         createElement: ()=>({set href(value){this.host = new URL(value).host;this.pathname = new URL(value).pathname}})
     }
@@ -49,7 +50,7 @@ function setup({engine = 'native', normalization = false, gst = false, deferredH
     const Playlist = {init: vi.fn(), listener: Subscribe(), get: ()=>playlist, set: vi.fn()}
     const Platform = {is: ()=>false, macOS: ()=>false, desktop: ()=>false, get: ()=> 'vidaa'}
     const globals = {
-        document, Date, Math, setTimeout, clearTimeout, setInterval, clearInterval,
+        document, Date, Math, performance:{now:()=>Date.now()}, setTimeout, clearTimeout, setInterval, clearInterval,
         console: {log: vi.fn(), error: vi.fn()},
         navigator: {userAgent: 'Hisense VIDAA test'},
         Lampa: {Listener: Subscribe(), Platform, Activity: {active: ()=>null}},
@@ -87,7 +88,7 @@ function setup({engine = 'native', normalization = false, gst = false, deferredH
             play: vi.fn(()=>{video.paused = false}), pause: vi.fn(()=>{video.paused = true}),
             load: vi.fn(), removeAttribute: vi.fn(),
             requestVideoFrameCallback: vi.fn(()=>1), cancelVideoFrameCallback: vi.fn(),
-            emit: name=>(events[name] || []).slice().forEach(callback=>callback({}))
+            emit: name=>(events[name] || []).slice().forEach(callback=>callback.call(video, {}))
         }
         videos.push(video)
         return Object.assign(node(), {0: video})
@@ -96,7 +97,7 @@ function setup({engine = 'native', normalization = false, gst = false, deferredH
     const hls = {
         destroy: vi.fn(()=>engine === 'hls'), destroyParser: vi.fn(), setupAudioTracks: ()=>null, buildLevels: ()=>null,
         detach: vi.fn(()=>true), attach: vi.fn(()=>true),
-        shouldUseProgram: ()=>({use_program: engine === 'hls', hls_native: true}),
+        shouldUseProgram: ()=>({use_program: engine === 'hls', hls_native: true, options:vidaa}),
         createProgram: vi.fn((src, video, data, callbacks)=>{video.src = src;if(!deferredHls)callbacks.play()}),
         createParser: vi.fn((src,data,callbacks)=>callbacks.load(src)),
         audioTracks: ()=>null, currentLevel: ()=>undefined
@@ -108,6 +109,7 @@ function setup({engine = 'native', normalization = false, gst = false, deferredH
     const webos = {setup: vi.fn(), destroy: vi.fn(), isActive: ()=>false, audioTracks: ()=>null, handleLoaded: ()=>false}
     const Video = loadModule('../src/interaction/player/video.js', globals, {
         Template, Storage, Controller, Platform, TV, Player, Tube: tube,
+        createSmoothness: loadModule('../src/utils/playback_smoothness.js', globals, {}),
         Subscribe, Normalization, HlsStream: hls, DashStream: dash, WebOSManager: webos,
         Arrays: {isArray:Array.isArray}, Utils: {isPWA:()=>false}, preferredSubtitle: ()=>null,
         Segments:{adjust:vi.fn(),update:vi.fn(),listener:Subscribe()}
@@ -158,6 +160,46 @@ function setup({engine = 'native', normalization = false, gst = false, deferredH
 
 beforeEach(()=>vi.useFakeTimers())
 afterEach(()=>{vi.clearAllTimers();vi.useRealTimers()})
+
+describe('VIDAA playback reports', ()=>{
+    it.each(['mp4','fallback'])('clears stale VIDAA data after %s switches within the attempt', target=>{
+        const s = setup({engine:'hls', vidaa:{mode:'fixed',buffer:true,recovery:true}})
+        s.start()
+        const initial = s.reports.at(-1)
+        expect(initial.diagnostics.vidaa.mode).toBe('fixed')
+        const url = 'https://test.invalid/reserve.' + (target === 'mp4' ? 'mp4' : 'm3u8')
+        if(target === 'mp4') s.Video.url(url)
+        else s.hls.createProgram.mock.calls[0][3].load(url)
+        s.Player.close()
+        const closed = s.reports.at(-1)
+        expect(closed.attempt_id).toBe(initial.attempt_id)
+        expect(closed.stream.engine).toBe('native')
+        expect(closed.diagnostics.vidaa).toBeUndefined()
+    })
+
+    it.each(['hls','native'])('records effective %s flags, preserves the final measurement and cleans up', engine=>{
+        const s = setup({engine, vidaa:{mode:'fixed',buffer:true,recovery:true}})
+        s.Player.play({url:'https://test.invalid/movie.m3u8'})
+        const video = s.Video.video()
+        video.playbackRate = 1
+        video.currentTime = 1
+        video.paused = false
+        video.getVideoPlaybackQuality = ()=>({totalVideoFrames:video.currentTime*25, droppedVideoFrames:0})
+        video.emit('playing')
+        for(let i=0;i<4;i++){
+            video.currentTime++
+            vi.advanceTimersByTime(1000)
+        }
+        expect(s.Video.onlineInfo().smoothness.state.fps).toBe(25)
+        s.Player.close()
+        expect(s.reports.at(-1).diagnostics.vidaa).toMatchObject({
+            mode:'fixed', buffer:engine === 'hls', recovery:engine === 'hls',
+            smoothness:{fps:25, source:'quality', dropped:0}
+        })
+        expect(s.document.removeEventListener).toHaveBeenCalledWith('visibilitychange',expect.any(Function))
+        expect(vi.getTimerCount()).toBe(0)
+    })
+})
 
 describe('TorrServer audio source transitions with real Player and Video', ()=>{
     function playing(options={}){

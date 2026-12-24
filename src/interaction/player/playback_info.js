@@ -1,6 +1,6 @@
 import Storage from '../../core/storage/storage'
 import HlsStream from './video/hls'
-import {bufferedAhead, frameStats} from '../../utils/playback_observer'
+import {bufferedAhead} from '../../utils/playback_observer'
 import Reguest from '../../utils/reguest'
 import Utils from '../../utils/utils'
 import Lang from '../../core/lang'
@@ -227,7 +227,8 @@ function drawOnline(){
     const video = Video.video()
     const info = Video.onlineInfo()
     if(!info || !video) return close()
-    const frames = frameStats(video)
+    const frames = info.smoothness.state
+    const unavailable = t('vidaa_unavailable')
     const fragment = HlsStream.fragment() || {}
     const left = column(), right = column()
     const position = body.scrollTop()
@@ -238,7 +239,9 @@ function drawOnline(){
     left.append(line(t('torrent_item_bitrate'), bitrateText(fragment.bitrate_bps)))
     left.append(line(t('playback_info_speed'), bitrateText(fragment.throughput_bps)))
     right.append(line(t('title_buffer'), Utils.secondsToTimeHuman(bufferedAhead(video) / 1000)))
-    if(frames.supported) right.append(line(t('vidaa_dropped'), frames.dropped))
+    right.append(line(t('vidaa_fps'), frames.fps ?? unavailable))
+    right.append(line(t('vidaa_dropped'), frames.dropped ?? unavailable))
+    right.append(line(t('vidaa_gaps'), frames.gaps == null ? unavailable : frames.gaps + ' / ' + frames.max_gap_ms + ' ms'))
     right.append(line(t('vidaa_waiting'), info.waiting))
     right.append(line(t('vidaa_recoveries'), info.recoveries))
     if(info.options.key){

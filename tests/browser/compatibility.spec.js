@@ -363,6 +363,8 @@ test('VIDAA HLS diagnostics show measured rates and remember the next engine wit
     await expect(panel).toBeVisible()
     await expect(panel).toContainText('48.00 Mbps')
     await expect(panel).toContainText('6.00 Mbps')
+    await expect(panel.locator('.playback-info__line').filter({hasText:'FPS'})).toContainText('Unavailable')
+    await expect(panel.locator('.playback-info__line').filter({hasText:'Dropped frames'})).toContainText('Unavailable')
     await expect(panel).not.toContainText('private')
     await page.evaluate(()=>Lampa.Controller.move('right'))
     await expect(panel).toContainText('Native HLS')

@@ -150,6 +150,8 @@ function plugin_sass(plugin_src){
         .pipe(dest(plugin_src+'/css'))
 }
 
+const buildRevision = /^[a-f0-9]{7,40}$/.test(process.env.BUILD_REVISION) ? process.env.BUILD_REVISION : 'local'
+
 var copy_timer;
 
 /** Обновляем файл для WEB **/
@@ -170,6 +172,7 @@ function build_web(done){
         src(dstFolder+'app.js')
             .pipe(replace('{__APP_HASH__}', getFileHash(dstFolder + '/app.js')))
             .pipe(replace('{__APP_BUILD__}', full_date))
+            .pipe(replace('{__BUILD_REVISION__}', buildRevision))
             .pipe(dest(bulFolder+'web/'));
 
         fs.readdirSync(dstFolder).filter(function (file) {
@@ -201,6 +204,7 @@ async function build_web_once(){
     const app = src(dstFolder + 'app.js')
         .pipe(replace('{__APP_HASH__}', getFileHash(dstFolder + '/app.js')))
         .pipe(replace('{__APP_BUILD__}', full_date))
+        .pipe(replace('{__BUILD_REVISION__}', buildRevision))
         .pipe(dest(bulFolder + 'web/'))
 
     const plugin_files = fs.readdirSync(dstFolder)
@@ -215,7 +219,7 @@ async function write_build_info(){
     const output_directory = bulFolder + 'web/custom'
     const build_info = {
         name: 'Astronaut Lampa',
-        revision: process.env.BUILD_REVISION || 'local',
+        revision: buildRevision,
         builtAt: new Date().toISOString()
     }
 
@@ -370,6 +374,7 @@ function uglify_task() {
     return src([dstFolder+'app.js'])
         .pipe(replace('{__APP_HASH__}', getFileHash(dstFolder + '/app.js')))
         .pipe(replace('{__APP_BUILD__}', full_date))
+        .pipe(replace('{__BUILD_REVISION__}', buildRevision))
         .pipe(concat('app.min.js')).pipe(dest(dstFolder));
 
 

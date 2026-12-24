@@ -67,6 +67,28 @@ describe('playback metrics server contract', ()=>{
         expect(JSON.stringify(normalized)).not.toContain('token=secret')
     })
 
+    it('preserves measured zero and unavailable VIDAA values without storing arbitrary fields', ()=>{
+        const input = report({
+            app: {revision:'19c0ba7f'},
+            diagnostics: {vidaa: {
+                mode:'fixed', buffer:true, recovery:false, recoveries:1,
+                smoothness:{fps:24.1, source:'presented', dropped:0, gaps:null, max_gap_ms:null, url:'secret'}
+            }}
+        })
+        const normalized = normalizePlayback(input)
+        expect(normalized.app.revision).toBe('19c0ba7f')
+        expect(normalized.diagnostics.vidaa).toEqual({
+            mode:'fixed', buffer:true, recovery:false, recoveries:1,
+            smoothness:{fps:24.1, source:'presented', dropped:0, gaps:null, max_gap_ms:null, delayed_callbacks:0, late_ticks:null, max_tick_lag_ms:null}
+        })
+        input.app.revision = 'https://secret'
+        input.diagnostics.vidaa.smoothness = {fps:2000, source:'quality', dropped:'0', gaps:-1}
+        const invalid = normalizePlayback(input)
+        expect(invalid.app.revision).toBe('')
+        expect(invalid.diagnostics.vidaa.smoothness).toMatchObject({fps:null, source:'', dropped:null, gaps:null})
+        expect(normalizePlayback(report()).diagnostics.vidaa).toBeUndefined()
+    })
+
     it('merges heartbeat checkpoints by attempt while keeping a bounded timeline', ()=>{
         let previous = normalizePlayback(report({
             diagnostics: Object.assign({}, report().diagnostics, {

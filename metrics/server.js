@@ -224,6 +224,30 @@ function normalizePlaybackControlEvent(value){
     }
 }
 
+function normalizeVidaa(value){
+    const smoothness = value.smoothness || {}
+    const measured = (input, maximum)=>Number.isFinite(input) && input >= 0 && input <= maximum ? input : null
+    const source = choice(smoothness.source, ['presented', 'quality'], '')
+    const fps = source ? measured(smoothness.fps, 240) : null
+    const gaps = measured(smoothness.gaps, 1000000)
+    return {
+        mode: choice(value.mode, ['priority', 'fixed', 'auto'], ''),
+        buffer: value.buffer === true,
+        recovery: value.recovery === true,
+        recoveries: number(value.recoveries, 1000000),
+        smoothness: {
+            source: fps == null ? '' : source,
+            fps,
+            dropped: measured(smoothness.dropped, 1000000000),
+            gaps,
+            max_gap_ms: gaps == null ? null : measured(smoothness.max_gap_ms, 499),
+            delayed_callbacks: number(smoothness.delayed_callbacks, 1000000),
+            late_ticks: measured(smoothness.late_ticks, 1000000),
+            max_tick_lag_ms: measured(smoothness.max_tick_lag_ms, 86400000)
+        }
+    }
+}
+
 function normalizePlaybackDiagnostics(value){
     value = value && typeof value === 'object' ? value : {}
 
@@ -236,6 +260,7 @@ function normalizePlaybackDiagnostics(value){
     let hls = value.hls && typeof value.hls === 'object' ? value.hls : {}
 
     return {
+        ...(value.vidaa && typeof value.vidaa === 'object' ? {vidaa: normalizeVidaa(value.vidaa)} : {}),
         sample_interval_ms: number(value.sample_interval_ms, 60000),
         connection: {
             effective_type: text(connection.effective_type, 20),
@@ -315,7 +340,8 @@ function normalizePlayback(report){
         phase: text(report.phase, 30),
         outcome: text(report.outcome, 40),
         app: {
-            version: text(app.version, 30)
+            version: text(app.version, 30),
+            revision: /^(?:[a-f0-9]{7,40}|local)$/.test(text(app.revision, 41)) ? app.revision : ''
         },
         device: {
             platform: text(device.platform, 40),

@@ -428,6 +428,7 @@ function diagnostics(current){
     }
 
     return {
+        ...(current.vidaa ? {vidaa: current.vidaa} : {}),
         sample_interval_ms: SAMPLE_INTERVAL,
         connection: connectionInfo(),
         recent_samples: samples.slice(-SAMPLE_LIMIT),
@@ -462,7 +463,8 @@ function report(current, outcome){
         phase: current.phase,
         outcome: outcome || current.outcome,
         app: {
-            version: Manifest.app_version
+            version: Manifest.app_version,
+            revision: '{__BUILD_REVISION__}'
         },
         device: deviceInfo(),
         content: current.content,
@@ -758,9 +760,24 @@ function onMediaEvent(event){
     }
 }
 
+function onVidaa(event){
+    if(!attempt || !event.active) return
+    const info = Lampa.PlayerVideo.onlineInfo()
+    if(!info) return
+    const program = info.engine === 'HLS.js'
+    attempt.vidaa = {
+        mode: info.options.mode,
+        buffer: program && info.options.buffer,
+        recovery: program && info.options.recovery,
+        smoothness: info.smoothness.state,
+        recoveries: 0
+    }
+}
+
 function onEngine(event){
     if(!attempt) return
 
+    if(attempt.vidaa && !Lampa.PlayerVideo.onlineInfo()) delete attempt.vidaa
     event = event || {}
     attempt.stream.engine = firstSafeLabel([event.engine, event.name]) || 'unknown'
 
@@ -792,6 +809,7 @@ function onHlsDiagnostic(event){
         })
     }
     else if(kind == 'recovery'){
+        if(attempt.vidaa) attempt.vidaa.recoveries++
         appendControlEvent(attempt, 'hls', {name: kind, reason: safeLabel(event.reason || '')})
     }
     else if(kind == 'level_switched'){
@@ -889,6 +907,7 @@ function init(){
     Lampa.PlayerVideo.listener.follow('astronaut:stalled', onStalled)
     Lampa.PlayerVideo.listener.follow('astronaut:command', onControl)
     Lampa.PlayerVideo.listener.follow('astronaut:media', onMediaEvent)
+    Lampa.PlayerVideo.listener.follow('vidaa', onVidaa)
     Lampa.PlayerVideo.listener.follow('astronaut:engine', onEngine)
     Lampa.PlayerVideo.listener.follow('astronaut:hls', onHlsDiagnostic)
     Lampa.PlayerVideo.listener.follow('error', onError)

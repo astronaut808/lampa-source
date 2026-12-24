@@ -1,3 +1,4 @@
+import createSmoothness from '../../utils/playback_smoothness'
 import Template from '../template'
 import Subscribe from '../../utils/subscribe'
 import Tizen from './video/tizen'
@@ -60,6 +61,7 @@ let click_timer
 let pause_timer
 
 function diagnostic(channel, data){
+    if(online && (channel === 'command' || channel === 'media' || data?.kind === 'recovery')) online.smoothness.reset()
     listener.send('astronaut:' + channel, data || {})
 }
 
@@ -182,13 +184,17 @@ function bind(){
     video.addEventListener("waiting", function (){
         loader(true)
 
+        if(online && this === video) online.smoothness.reset()
         if(online && this === video && online.started && !video.seeking && !video.paused) online.waiting++
         listener.send('astronaut:waiting', {})
     })
 
     // начали играть
     video.addEventListener("playing", function (){
-        if(online && this === video) online.started = true
+        if(online && this === video){
+            online.started = true
+            online.smoothness.reset()
+        }
         loader(false)
 
         listener.send('astronaut:playing', {})
@@ -643,6 +649,7 @@ function loader(status){
     const generation = sourceGeneration
     const current = ()=>generation === sourceGeneration && (!isCurrent || isCurrent())
     if(online){
+        online.smoothness.destroy()
         online = null
         HlsStream.destroy()
         listener.send('vidaa', {active:false})
@@ -686,7 +693,7 @@ function loader(status){
         if(typeof Hls !== 'undefined'){
             let { use_program, hls_native, options } = HlsStream.shouldUseProgram(video, Player.playdata(), src, TV.playning())
             if(options){
-                online = {options, engine:use_program ? 'HLS.js' : 'Native HLS', waiting:0, recoveries:0}
+                online = {options, engine:use_program ? 'HLS.js' : 'Native HLS', waiting:0, recoveries:0, smoothness:createSmoothness(video, ()=>online?.started)}
                 listener.send('vidaa', {active:true})
                 if(!current()) return
             }
@@ -706,6 +713,7 @@ function loader(status){
                     play: ()=>{if(generation === sourceGeneration) play('source_load')},
                     load: url=>{
                         if(online){
+                            online.smoothness.destroy()
                             online = null
                             HlsStream.destroy()
                             listener.send('vidaa', {active:false})
@@ -1031,7 +1039,10 @@ function volume(vol){
  */
 function destroy(savemeta, keepPip){
     sourceGeneration++
-    if(online) listener.send('vidaa', {active:false})
+    if(online){
+        online.smoothness.destroy()
+        listener.send('vidaa', {active:false})
+    }
     online = null
     cancelRestore()
 
