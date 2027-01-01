@@ -488,6 +488,7 @@ describe('vanilla program reuse',()=>{
         expect(stream.currentLevel()).toBe(-1)
         const built=stream.buildLevels()
         expect(stream.currentLevel()).toBe(-1)
+        expect(built.levels[1].quality).toBe('2160p')
         built.levels[1].enabled=true
         expect(hls.manualLevel).toBe(1)
         expect(stream.currentLevel()).toBe(1)

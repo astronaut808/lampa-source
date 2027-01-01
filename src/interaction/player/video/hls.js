@@ -415,7 +415,7 @@ function buildLevels(savedLevel){
 
     _hls.levels.forEach((level,i)=>{
         level.title = levelName(level)
-        if(profile) level.quality = level.title
+        level.quality = level.title
 
         if(_hls.currentLevel == i){
             current_level  = level.title
