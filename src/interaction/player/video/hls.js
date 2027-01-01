@@ -49,6 +49,7 @@ function levelDefault(where){
 }
 
 function fragmentStats(data){
+    data = data || {}
     const frag = data.frag || {}
     const part = data.part || frag
     const stats = part.stats || data.stats || {}
@@ -65,12 +66,23 @@ function fragmentStats(data){
 }
 
 function bitrate(seconds){
-    if(!fragment) return
-    const parts = []
-    if(fragment.throughput_bps) parts.push(Lang.translate('title_channel') + ' ' + (fragment.throughput_bps / 1e6).toFixed(2) + ' ' + Lang.translate('speed_mb'))
-    if(fragment.bitrate_bps) parts.push(Lang.translate('torrent_item_bitrate') + ' ~' + (fragment.bitrate_bps / 1e6).toFixed(2) + ' ' + Lang.translate('speed_mb'))
-    parts.push(Lang.translate('title_buffer') + ' ' + Utils.secondsToTimeHuman(seconds))
-    Info.set('bitrate', parts.join(' &nbsp;•&nbsp; '))
+    if(profile){
+        if(!fragment) return
+        const parts = []
+        if(fragment.throughput_bps) parts.push(Lang.translate('title_channel') + ' ' + (fragment.throughput_bps / 1e6).toFixed(2) + ' ' + Lang.translate('speed_mb'))
+        if(fragment.bitrate_bps) parts.push(Lang.translate('torrent_item_bitrate') + ' ~' + (fragment.bitrate_bps / 1e6).toFixed(2) + ' ' + Lang.translate('speed_mb'))
+        parts.push(Lang.translate('title_buffer') + ' ' + Utils.secondsToTimeHuman(seconds))
+        Info.set('bitrate', parts.join(' &nbsp;•&nbsp; '))
+        return
+    }
+    // Vanilla path unchanged: without a vidaa profile the stock hls.js stats remain the only source.
+    if(_hls && _hls.streamController && _hls.streamController.fragPlaying && _hls.streamController.fragPlaying.baseurl && _hls.streamController.fragPlaying.stats){
+        let ch = Lang.translate('title_channel') + ' ' + parseFloat(_hls.streamController.fragLastKbps / 1000).toFixed(2) + ' ' + Lang.translate('speed_mb')
+        let bt = ' &nbsp;•&nbsp; ' + Lang.translate('torrent_item_bitrate') + ' ~' + parseFloat(_hls.streamController.fragPlaying.stats.total / 1000000 / 10 * 8).toFixed(2) + ' ' + Lang.translate('speed_mb')
+        let bf = ' &nbsp;•&nbsp; ' + Lang.translate('title_buffer') + ' ' + Utils.secondsToTimeHuman(seconds)
+
+        Info.set('bitrate', ch + bt + bf)
+    }
 }
 
 function update(seconds){
@@ -196,9 +208,9 @@ function createProgram(src, videoEl, playdata, callbacks, options){
 
     if(Hls.Events.FRAG_LOADED){
         instance.on(Hls.Events.FRAG_LOADED, function(_, data){
-            if(!current()) return
-            const frag = data.frag
-            if(frag && (frag.type && frag.type !== 'main' || frag.sn === 'initSegment' || frag.bitrateTest)) return
+            if(!current() || !profile) return
+            const frag = data && data.frag
+            if(!frag || (frag.type && frag.type !== 'main') || frag.sn === 'initSegment' || frag.bitrateTest) return
             fragment = fragmentStats(data)
             if(callbacks.diagnostic) callbacks.diagnostic(fragment)
         })
@@ -206,14 +218,15 @@ function createProgram(src, videoEl, playdata, callbacks, options){
 
     if(Hls.Events.LEVEL_SWITCHED){
         instance.on(Hls.Events.LEVEL_SWITCHED, function(_, data){
-            if(!current()) return
-            if(profile && profile.buffer){
-                const rate = instance.levels[data.level]?.bitrate
+            if(!current() || !profile) return
+            let levelIndex = data && data.level
+            if(profile.buffer){
+                const rate = instance.levels[levelIndex]?.bitrate
                 // The time floor in HLS.js can override the byte target on high-bitrate variants.
                 if(rate > 0) instance.config.maxBufferLength = Math.max(12, Math.min(40, Math.floor(8 * instance.config.maxBufferSize / rate)))
             }
             if(callbacks.diagnostic){
-                callbacks.diagnostic({kind: 'level_switched', level: Number(data && data.level) || 0})
+                callbacks.diagnostic({kind: 'level_switched', level: Number(levelIndex) || 0})
             }
         })
     }

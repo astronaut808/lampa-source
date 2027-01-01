@@ -42,7 +42,8 @@ function setup({enabled=true,ua='Hisense VIDAA',mode='priority',buffer=true,reco
         loadSource=vi.fn()
         destroy=vi.fn()
     }
-    const deps={CustomConfig,Storage,document,Hls,sample,detectIssue,Utils:{hash:value=>value},
+    const deps={CustomConfig,Storage,document,Hls,sample,detectIssue,Utils:{hash:value=>value,secondsToTimeHuman:v=>v + 's'},
+        Lang:{translate:key=>key},Info:{set:vi.fn()},
         Platform:{chromeVersion:()=>100,is:()=>false},setInterval,clearInterval,setTimeout,clearTimeout,Date}
     const Vidaa=loadBrowserModule('src/interaction/player/video/vidaa.js',deps)
     const stream=loadBrowserModule('src/interaction/player/video/hls.js',{...deps,Vidaa})
@@ -50,7 +51,18 @@ function setup({enabled=true,ua='Hisense VIDAA',mode='priority',buffer=true,reco
     const callbacks={play:vi.fn(),current:vi.fn(()=>true),busy:vi.fn(()=>false),reattach:vi.fn(),error:vi.fn(),load:vi.fn(),levels:vi.fn(),diagnostic:vi.fn()}
     if(choice.use_program) stream.createProgram(url,video,data,callbacks,choice.options)
     else stream.createParser(url,data,callbacks,choice.options)
-    return {stream,choice,video,document,callbacks,hls:instance,events}
+    return {stream,choice,video,document,callbacks,hls:instance,events,Vidaa,Info:deps.Info}
+}
+
+// Standalone monitor on a fresh instance: setup() already owns the stream-bound monitor and the single 'playing' listener.
+function monitorFixture(){
+    const {stream,Vidaa,video,events}=setup({recovery:true})
+    stream.destroy()
+    const hls={levels:[],media:video,audioTrack:-1,subtitleTrack:-1,
+        stopLoad:vi.fn(),startLoad:vi.fn(),loadSource:vi.fn(),detachMedia:vi.fn(),attachMedia(v){this.media=v},
+        on:vi.fn(),once:vi.fn(),off:vi.fn()}
+    const callbacks={current:vi.fn(()=>true),busy:vi.fn(()=>false),reattach:vi.fn(),error:vi.fn(),diagnostic:vi.fn(),play:vi.fn()}
+    return {monitor:Vidaa.monitor(hls,video,url,callbacks),hls,callbacks,events}
 }
 
 beforeEach(()=>vi.useFakeTimers())
@@ -122,6 +134,45 @@ describe('VIDAA HLS profile',()=>{
         expect(callbacks.diagnostic).toHaveBeenCalledOnce()
         expect(stream.fragment()).toBeNull()
     })
+    it('tolerates fragment and level-switch events without payloads',()=>{
+        const {hls,stream}=setup()
+        expect(()=>hls.emit('fragment',{frag:null})).not.toThrow()
+        expect(()=>hls.emit('fragment',undefined)).not.toThrow()
+        expect(()=>hls.emit('fragment',{stats:{loaded:1}})).not.toThrow()
+        expect(()=>hls.emit('switch',undefined)).not.toThrow()
+        expect(stream.fragment()).toBeNull()
+    })
+    it('picks the lowest valid level when nothing fits under the cap',()=>{
+        const {Vidaa}=setup()
+        expect(Vidaa.chooseLevel([null,{height:4320,width:7680},{height:4320,width:3840}])).toBe(2)
+        expect(Vidaa.chooseLevel([null,{height:1080,width:1920},{height:4320,width:7680}])).toBe(1)
+        expect(Vidaa.chooseLevel([null,{}])).toBe(-1)
+        expect(()=>Vidaa.chooseLevel([null])).not.toThrow()
+        const {hls}=setup()
+        hls.levels=[{height:4320,width:7680},{height:4320,width:3840}]
+        hls.emit('parsed')
+        expect(hls.startLevel).toBe(1)
+        expect(hls.autoLevelCapping).toBe(1)
+        const fixed=setup({mode:'fixed'})
+        fixed.hls.levels=[{height:4320,width:7680},{height:4320,width:3840}]
+        fixed.hls.emit('parsed')
+        expect(fixed.hls.loadLevel).toBe(1)
+    })
+    it('keeps the stock bitrate source and emits no fragment events without a profile',()=>{
+        const {hls,stream,callbacks,Info}=setup({enabled:false})
+        hls.streamController={fragLastKbps:2500,fragPlaying:{baseurl:'x',stats:{total:1000000}}}
+        hls.emit('fragment',{frag:{type:'main',duration:4,stats:{loaded:3000000,loading:{start:0,end:500}}}})
+        hls.emit('switch',{level:1})
+        expect(stream.fragment()).toBeNull()
+        expect(callbacks.diagnostic).not.toHaveBeenCalled()
+        expect(hls.config.maxBufferLength).toBeUndefined()
+        stream.bitrate(10)
+        expect(Info.set).toHaveBeenCalledWith('bitrate','title_channel 2.50 speed_mb &nbsp;•&nbsp; torrent_item_bitrate ~0.80 speed_mb &nbsp;•&nbsp; title_buffer 10s')
+        const active=setup()
+        active.hls.emit('fragment',{frag:{type:'main',duration:4,stats:{loaded:3000000,loading:{start:0,end:500}}}})
+        active.stream.bitrate(120)
+        expect(active.Info.set).toHaveBeenCalledWith('bitrate',expect.stringContaining('title_channel 48.00 speed_mb'))
+    })
 })
 
 describe('bounded recovery',()=>{
@@ -180,6 +231,55 @@ describe('bounded recovery',()=>{
         vi.advanceTimersByTime(16000)
         expect(callbacks.error).toHaveBeenCalledOnce()
         expect(hls.loadSource).toHaveBeenCalledOnce()
+    })
+    it('escalates a fatal error of another kind arriving during a pending recovery',()=>{
+        const {hls,stream,callbacks}=setup({recovery:true})
+        hls.emit('error',{type:'media',details:'decode',fatal:true})
+        hls.emit('error',{type:'network',details:'frag',fatal:true})
+        expect(callbacks.error).toHaveBeenCalledWith('HLS recovery failed',true)
+        expect(callbacks.error).toHaveBeenCalledOnce()
+        vi.advanceTimersByTime(16000)
+        expect(callbacks.reattach).not.toHaveBeenCalled()
+        expect(hls.stopLoad).not.toHaveBeenCalled()
+        expect(vi.getTimerCount()).toBe(0)
+        expect(stream.fragment()).toBeNull()
+    })
+    it('escalates a fatal error replacing a pending non-fatal recovery',()=>{
+        const {monitor,hls,callbacks}=monitorFixture()
+        expect(monitor.recover('network',false)).toBe(true)
+        expect(monitor.recover('network',true)).toBe(true)
+        expect(callbacks.error).toHaveBeenCalledWith('HLS recovery failed',true)
+        expect(callbacks.error).toHaveBeenCalledOnce()
+        vi.advanceTimersByTime(16000)
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        expect(hls.stopLoad).not.toHaveBeenCalled()
+        expect(vi.getTimerCount()).toBe(0)
+    })
+    it('deduplicates a repeated identical fatal while its recovery is pending',()=>{
+        const {monitor,hls,callbacks}=monitorFixture()
+        expect(monitor.recover('network',true)).toBe(true)
+        expect(monitor.recover('network',true)).toBe(true)
+        expect(callbacks.error).not.toHaveBeenCalled()
+        vi.advanceTimersByTime(1)
+        expect(hls.startLoad).toHaveBeenCalledWith(42)
+        monitor.destroy()
+        expect(vi.getTimerCount()).toBe(0)
+    })
+    it('leaves the recovery quota unused when a pending non-fatal recovery is skipped on pause',()=>{
+        const {monitor,hls,callbacks,events}=monitorFixture()
+        expect(monitor.recover('network',false)).toBe(true)
+        monitor.pause()
+        vi.advanceTimersByTime(1)
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        expect(callbacks.error).not.toHaveBeenCalled()
+        events.playing()
+        expect(monitor.recover('network',false)).toBe(true)
+        vi.advanceTimersByTime(1)
+        expect(hls.startLoad).toHaveBeenCalledWith(42)
+        expect(callbacks.diagnostic).toHaveBeenCalledWith({kind:'recovery',reason:'network'})
+        events.playing()
+        monitor.destroy()
+        expect(vi.getTimerCount()).toBe(0)
     })
     it('reconnects a frozen decoder with buffered video and preserves its position',()=>{
         const {video,hls,callbacks,events}=setup({recovery:true})

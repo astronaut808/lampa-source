@@ -20,18 +20,21 @@ function profile(src, data, tv){
 }
 
 function chooseLevel(levels){
-    let best = -1
+    let best = -1, lowest = -1
+    const size = (level)=>level.width || level.height * 16/9
     levels.forEach((level, index)=>{
-        if(level.height > 2160 || level.width > 4096 || !(level.width || level.height)) return
-        if(best < 0 || (level.width || level.height * 16/9) >= (levels[best].width || levels[best].height * 16/9)) best = index
+        if(!level || !(level.width || level.height)) return
+        if(lowest < 0 || size(level) < size(levels[lowest])) lowest = index
+        if(level.height > 2160 || level.width > 4096) return
+        if(best < 0 || size(level) >= size(levels[best])) best = index
     })
-    return best
+    return best >= 0 ? best : lowest
 }
 
 // One network restart and one decoder reattachment per source, independent of telemetry.
 function monitor(hls, video, src, callbacks){
     let samples = [], previous = '', network = false, media = false, closed = false
-    let pending, deadline, attached, paused = false
+    let pending, deadline, attached, paused = false, pendingKind, pendingFatal
     const active = ()=>!closed && callbacks.current()
     const blocked = ()=>document.hidden || video.seeking || video.ended || video.rewind || callbacks.busy() ||
         document.pictureInPictureElement === video || hls.levels.some(level=>level.details && level.details.live)
@@ -61,7 +64,13 @@ function monitor(hls, video, src, callbacks){
 
     function recover(kind, fatal = true){
         if(!active() || paused || blocked() || hls.media !== video) return false
-        if(pending || attached) return true
+        if(pending || attached){
+            // A new fatal error makes an unrelated or non-fatal attempt obsolete: report it now instead of swallowing it.
+            if(!fatal || (kind === pendingKind && pendingFatal)) return true
+            cancel()
+            fail()
+            return true
+        }
         const decoder = kind === 'media'
         const manifest = kind === 'manifest'
         if(decoder ? media : network) return false
@@ -69,10 +78,10 @@ function monitor(hls, video, src, callbacks){
 
         const position = video.currentTime
         const audio = hls.audioTrack, subtitle = hls.subtitleTrack
-        if(decoder) media = true
-        else network = true
 
         cancel()
+        pendingKind = kind
+        pendingFatal = fatal
         pending = setTimeout(()=>{
             pending = null
             if(!active()) return
@@ -82,6 +91,9 @@ function monitor(hls, video, src, callbacks){
                 if(fatal) fail()
                 return
             }
+            // The quota is spent only on a real attempt, so an early return above leaves it unused.
+            if(decoder) media = true
+            else network = true
             callbacks.diagnostic({kind:'recovery', reason:kind})
             if(!active()) return
             if(!paused) deadline = setTimeout(()=>{
