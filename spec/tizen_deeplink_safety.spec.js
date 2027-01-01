@@ -43,4 +43,9 @@ describe('Tizen startup payload safety',()=>{
         s.module.init()
         expect(s.sections[0].tiles).toHaveLength(1)
     })
+    test('notice without card is skipped without throwing or adding a tile',()=>{
+        const s=setup(null,[{viewed:false,data:'{"foo":1}'}])
+        expect(()=>s.module.init()).not.toThrow()
+        expect(s.sections).toEqual([{title:'title_notice',tiles:[],position:0}])
+    })
 })

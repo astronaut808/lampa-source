@@ -55,6 +55,17 @@ describe('Tizen wrapper during restore',()=>{
         expect(s.av.setDisplayMethod).toHaveBeenCalledTimes(3)
         expect(s.av.setSpeed).toHaveBeenCalledTimes(2)
     })
+    test('retries deferred scale and speed when the apply inside a tick throws',()=>{
+        const s=setup(), video=s.player(), listener=s.av.setListener.mock.calls[0][0]
+        s.av.setDisplayMethod.mockImplementation(()=>{throw {message:'not ready'}})
+        s.av.setSpeed.mockImplementation(()=>{throw {message:'not ready'}})
+        video.size('cover');video.speed(1.5)
+        s.av.setDisplayMethod.mockClear();s.av.setSpeed.mockClear()
+        listener.oncurrentplaytime()
+        listener.oncurrentplaytime()
+        expect(s.av.setDisplayMethod).toHaveBeenCalledTimes(2)
+        expect(s.av.setSpeed).toHaveBeenCalledTimes(2)
+    })
     test('queues close and new player initialization until the old restore completes',()=>{
         const s=setup(), old=s.player();s.hide();s.show();old.destroy()
         s.av.open.mockClear()

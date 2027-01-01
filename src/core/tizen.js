@@ -121,6 +121,11 @@ function launchPick(){
                     return
                 }
 
+                if(!info || !info.card){
+                    console.log('Tizen','bad notice')
+                    return
+                }
+
                 section.tiles.push(cardToTile(info.card,info.type == 'new_episode' ? Lang.translate('notice_new_episode') : Lang.translate('notice_in_quality')))
             })
 
