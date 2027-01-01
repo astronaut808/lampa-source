@@ -96,12 +96,15 @@ function monitor(hls, video, src, callbacks){
             else network = true
             callbacks.diagnostic({kind:'recovery', reason:kind})
             if(!active()) return
-            // The watchdog is armed even while paused, so a recovery that never lands cannot hang the stream; it cancels on pause and fails only otherwise.
-            deadline = setTimeout(()=>{
+            // Watchdog contract: monitor/user pause cancels; a paused non-decoder stream cancels; a transient block (hidden/seeking/busy/PiP/live) rearms so a detached decoder recovery can never be orphaned without escalation; anything else fails.
+            // shortcut: watchdog fixed 15s; playdata.hls_manifest_timeout > 15000 can false-fail manifest recovery; derive from playdata when needed
+            const watchdog = ()=>{
                 if(!active()) return
-                if(paused || blocked() || (video.paused && !manifest && !attached)) cancel()
+                if(paused || (video.paused && !manifest && !attached)) cancel()
+                else if(blocked()) deadline = setTimeout(watchdog, 15000)
                 else fail()
-            }, 15000)
+            }
+            deadline = setTimeout(watchdog, 15000)
             try{
                 if(manifest) return hls.loadSource(src)
                 hls.stopLoad()
@@ -165,8 +168,7 @@ function monitor(hls, video, src, callbacks){
         canPlay: ()=>!paused,
         pause(){
             paused = true
-            clearTimeout(deadline)
-            deadline = null
+            // An in-flight attempt keeps its watchdog; the paused branch above cancels it at the deadline.
             if(!attached && !pending) cancel()
         },
         destroy

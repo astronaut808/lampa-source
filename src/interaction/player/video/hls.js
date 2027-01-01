@@ -55,7 +55,7 @@ function fragmentStats(data){
     const stats = part.stats || data.stats || {}
     const loading = stats.loading || {}
     const elapsed = (loading.end ?? stats.tload) - (loading.start ?? stats.trequest)
-    const bytes = Math.max(0, Number(stats.loaded || stats.total) || 0)
+    const bytes = Math.max(0, Number(stats.loaded ?? stats.total) || 0)
     return {
         kind: 'fragment_loaded',
         bytes,
@@ -206,45 +206,41 @@ function createProgram(src, videoEl, playdata, callbacks, options){
         instance.startLoad(-1)
     })
 
-    if(Hls.Events.FRAG_LOADED){
-        instance.on(Hls.Events.FRAG_LOADED, function(_, data){
-            if(!current()) return
-            if(!profile){
-                // Baseline vanilla schema, emitted for every event; the fragment cache and filters are profile-only.
-                let stats = data && data.stats || {}
-                let started = Number(stats.trequest) || 0
-                let finished = Number(stats.tload) || 0
+    instance.on(Hls.Events.FRAG_LOADED, function(_, data){
+        if(!current()) return
+        if(!profile){
+            // Baseline vanilla schema, emitted for every event; the fragment cache and filters are profile-only.
+            let stats = data && data.stats || {}
+            let started = Number(stats.trequest) || 0
+            let finished = Number(stats.tload) || 0
 
-                if(callbacks.diagnostic){
-                    callbacks.diagnostic({
-                        kind: 'fragment_loaded',
-                        duration_ms: Math.max(0, Math.round(finished - started)),
-                        bytes: Math.max(0, Math.round(Number(stats.loaded || stats.total) || 0))
-                    })
-                }
-                return
-            }
-            const frag = data && data.frag
-            if(!frag || (frag.type && frag.type !== 'main') || frag.sn === 'initSegment' || frag.bitrateTest) return
-            fragment = fragmentStats(data)
-            if(callbacks.diagnostic) callbacks.diagnostic(fragment)
-        })
-    }
-
-    if(Hls.Events.LEVEL_SWITCHED){
-        instance.on(Hls.Events.LEVEL_SWITCHED, function(_, data){
-            if(!current()) return
-            let levelIndex = data && data.level
-            if(profile && profile.buffer){
-                const rate = instance.levels[levelIndex]?.bitrate
-                // The time floor in HLS.js can override the byte target on high-bitrate variants.
-                if(rate > 0) instance.config.maxBufferLength = Math.max(12, Math.min(40, Math.floor(8 * instance.config.maxBufferSize / rate)))
-            }
             if(callbacks.diagnostic){
-                callbacks.diagnostic({kind: 'level_switched', level: Number(levelIndex) || 0})
+                callbacks.diagnostic({
+                    kind: 'fragment_loaded',
+                    duration_ms: Math.max(0, Math.round(finished - started)),
+                    bytes: Math.max(0, Math.round(Number(stats.loaded || stats.total) || 0))
+                })
             }
-        })
-    }
+            return
+        }
+        const frag = data && data.frag
+        if(!frag || (frag.type && frag.type !== 'main') || frag.sn === 'initSegment' || frag.bitrateTest) return
+        fragment = fragmentStats(data)
+        if(callbacks.diagnostic) callbacks.diagnostic(fragment)
+    })
+
+    instance.on(Hls.Events.LEVEL_SWITCHED, function(_, data){
+        if(!current()) return
+        let levelIndex = data && data.level
+        if(profile && profile.buffer){
+            const rate = instance.levels[levelIndex]?.bitrate
+            // The time floor in HLS.js can override the byte target on high-bitrate variants.
+            if(rate > 0) instance.config.maxBufferLength = Math.max(12, Math.min(40, Math.floor(8 * instance.config.maxBufferSize / rate)))
+        }
+        if(callbacks.diagnostic){
+            callbacks.diagnostic({kind: 'level_switched', level: Number(levelIndex) || 0})
+        }
+    })
 
     instance.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, function(_event, data){
         if(!current()) return

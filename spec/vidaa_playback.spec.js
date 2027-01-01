@@ -142,6 +142,11 @@ describe('VIDAA HLS profile',()=>{
         expect(()=>hls.emit('switch',undefined)).not.toThrow()
         expect(stream.fragment()).toBeNull()
     })
+    it('treats a real zero loaded as zero instead of missing',()=>{
+        const {hls,stream}=setup()
+        hls.emit('fragment',{frag:{type:'main',duration:2,stats:{loaded:0,total:5000,loading:{start:0,end:100}}}})
+        expect(stream.fragment().bytes).toBe(0)
+    })
     it('picks the lowest valid level when nothing fits under the cap',()=>{
         const {Vidaa}=setup()
         expect(Vidaa.chooseLevel([null,{height:4320,width:7680},{height:4320,width:3840}])).toBe(2)
@@ -370,5 +375,31 @@ describe('bounded recovery',()=>{
         video.currentTime=77
         hls.emit('attached')
         expect(hls.startLoad).toHaveBeenCalledWith(77)
+    })
+    it('keeps the watchdog armed through a pause during a decoder recovery and cancels its listener at the deadline',()=>{
+        const {stream,hls,callbacks}=setup({recovery:true})
+        hls.emit('error',{type:'media',details:'decode',fatal:true})
+        vi.advanceTimersByTime(1)
+        stream.pauseRecovery()
+        vi.advanceTimersByTime(15000)
+        expect(callbacks.error).not.toHaveBeenCalled()
+        hls.emit('attached')
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        stream.destroy()
+        expect(vi.getTimerCount()).toBe(0)
+    })
+    it('rearms the watchdog through a transient block instead of orphaning a detached decoder',()=>{
+        const {hls,document,callbacks}=setup({recovery:true})
+        hls.emit('error',{type:'media',details:'decode',fatal:true})
+        vi.advanceTimersByTime(1)
+        document.hidden=true
+        vi.advanceTimersByTime(15000)
+        expect(callbacks.error).not.toHaveBeenCalled()
+        document.hidden=false
+        vi.advanceTimersByTime(15000)
+        expect(callbacks.error).toHaveBeenCalledWith('HLS recovery failed',true)
+        hls.emit('attached')
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        expect(vi.getTimerCount()).toBe(0)
     })
 })
