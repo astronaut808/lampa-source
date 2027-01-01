@@ -149,6 +149,7 @@ function createProgram(src, videoEl, playdata, callbacks, options){
     })
 
     const current = ()=>instance === _hls && callbacks.current()
+    let recovered = {}
     if(profile && profile.recovery) monitor = Vidaa.monitor(instance, videoEl, src, callbacks)
 
     instance.on(Hls.Events.ERROR, function(_, data){
@@ -172,6 +173,19 @@ function createProgram(src, videoEl, playdata, callbacks, options){
             }
             if(data.type === Hls.ErrorTypes.MEDIA_ERROR && data.details !== Hls.ErrorDetails.MANIFEST_PARSING_ERROR && monitor.recover('media')) return
             monitor.destroy()
+        }
+        if(!monitor && data.fatal){
+            // hls.js gives up on fatal without a try; manifest loads already retry via config (manifestLoadingMaxRetry)
+            const kind = data.type === Hls.ErrorTypes.MEDIA_ERROR && data.details !== Hls.ErrorDetails.MANIFEST_PARSING_ERROR ? 'media'
+                : data.type === Hls.ErrorTypes.NETWORK_ERROR && data.details !== Hls.ErrorDetails.MANIFEST_LOAD_ERROR && data.details !== Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT ? 'network' : ''
+            if(kind && !recovered[kind]){
+                recovered[kind] = true
+                console.log('Player','hls recovery', kind)
+                if(callbacks.diagnostic) callbacks.diagnostic({kind:'recovery', reason:kind})
+                if(kind === 'media') instance.recoverMediaError()
+                else instance.startLoad(videoEl.currentTime)
+                return
+            }
         }
         if(data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR){
             if(data.reason === "no EXTM3U delimiter"){
