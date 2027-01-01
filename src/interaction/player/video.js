@@ -1,3 +1,4 @@
+import createSmoothness from '../../utils/playback_smoothness'
 import Template from '../template'
 import Subscribe from '../../utils/subscribe'
 import Tizen from './video/tizen'
@@ -37,6 +38,7 @@ let rewind_force    = 0
 
 let video
 let retainedPipVideo = false
+let online = null
 let sourceGeneration = 0
 let sourcePlayback = null
 let wait
@@ -59,6 +61,7 @@ let click_timer
 let pause_timer
 
 function diagnostic(channel, data){
+    if(online && (channel === 'command' || channel === 'media' || data?.kind === 'recovery')) online.smoothness.resetControl()
     listener.send('astronaut:' + channel, data || {})
 }
 
@@ -181,11 +184,17 @@ function bind(){
     video.addEventListener("waiting", function (){
         loader(true)
 
+        if(online && this === video) online.smoothness.resetFrames()
+        if(online && this === video && online.started && !video.seeking && !video.paused) online.waiting++
         listener.send('astronaut:waiting', {})
     })
 
     // начали играть
     video.addEventListener("playing", function (){
+        if(online && this === video){
+            online.started = true
+            online.smoothness.resetFrames()
+        }
         loader(false)
 
         listener.send('astronaut:playing', {})
@@ -219,6 +228,7 @@ function bind(){
 
         if(msg.indexOf('EMPTY SRC') == -1){
             if(error.code == 3){
+                if(online && this === video && online.started && HlsStream.recoverMedia()) return
                 listener.send('error', {error: Lang.translate('player_error_one'), fatal: true})
             }
             else if(error.code == 4){
@@ -633,11 +643,18 @@ function loader(status){
  * @param {object} playbackState - необязательное сохранение паузы при замене источника
  */
  function url(src, change_quality, isCurrent, playbackState){
-    const current = ()=>!isCurrent || isCurrent()
-    if(!current()) return
+    if(isCurrent && !isCurrent()) return
     cancelRestore()
     sourceGeneration++
     const generation = sourceGeneration
+    const current = ()=>generation === sourceGeneration && (!isCurrent || isCurrent())
+    if(online){
+        online.smoothness.destroy()
+        online = null
+        HlsStream.destroy()
+        listener.send('vidaa', {active:false})
+        if(!current()) return
+    }
     sourcePlayback = playbackState ? {...playbackState} : null
 
     loader(true)
@@ -674,7 +691,12 @@ function loader(status){
         if(navigator.userAgent.toLowerCase().indexOf('maple') > -1) src += '|COMPONENT=HLS'
 
         if(typeof Hls !== 'undefined'){
-            let { use_program, hls_native } = HlsStream.shouldUseProgram(video, Player.playdata())
+            let { use_program, hls_native, options } = HlsStream.shouldUseProgram(video, Player.playdata(), src, TV.playning())
+            if(options){
+                if(!current()) return
+                online = {options, engine:use_program ? 'HLS.js' : 'Native HLS', waiting:0, recoveries:0, smoothness:createSmoothness(video, ()=>online?.started)}
+                listener.send('vidaa', {active:true})
+            }
 
             console.log('Player','use program hls:', use_program, 'hlsjs support:', Hls.isSupported())
 
@@ -684,22 +706,38 @@ function loader(status){
                 diagnostic('engine', {engine: 'hls.js', version: Hls.version || ''})
                 if(!current()) return
                 HlsStream.createProgram(src, video, Player.playdata(), {
+                    current: ()=>generation === sourceGeneration,
+                    busy: ()=>Boolean(suspended || restoring || rewind_position || sourcePlayback?.paused),
+                    reattach: ()=>{ reattached = true },
                     // The third argument guards only synchronous PiP launch. It expires after url() returns.
                     play: ()=>{if(generation === sourceGeneration) play('source_load')},
-                    load,
-                    error: (msg, fatal) => listener.send('error', {error: msg, fatal}),
+                    load: url=>{
+                        if(online){
+                            online.smoothness.destroy()
+                            online = null
+                            HlsStream.destroy()
+                            listener.send('vidaa', {active:false})
+                            diagnostic('engine', {engine:'native'})
+                        }
+                        if(generation === sourceGeneration) load(url)
+                    },
+                    error: (msg, fatal) => listener.send('error', {error: msg, fatal, hls: true}),
                     subtitles: (subs) => listener.send('subs', {subs}),
-                    diagnostic: (data) => diagnostic('hls', data)
-                })
+                    diagnostic: (data)=>{
+                        if(online && data.kind === 'recovery') online.recoveries++
+                        diagnostic('hls', data)
+                    }
+                }, options)
             }
             else if(!change_quality && !TV.playning()){
                 diagnostic('engine', {engine: 'native_hls'})
                 if(!current()) return
                 HlsStream.createParser(src, Player.playdata(), {
+                    current: ()=>generation === sourceGeneration,
                     load,
                     levels: (levels, current) => listener.send('levels', {levels, current}),
                     translate: (where, translate) => listener.send('translate', {where, translate})
-                })
+                }, options)
             }
             else{
                 diagnostic('engine', {engine: 'native_hls'})
@@ -783,6 +821,7 @@ function play(reason) {
  */
 function pause(reason){
     try {
+        if(online) HlsStream.pauseRecovery()
         if(sourcePlayback && reason !== 'seek') sourcePlayback.paused = true
         diagnostic('command', {action: 'pause', reason: reason || 'player_api'})
 
@@ -1000,6 +1039,11 @@ function volume(vol){
  */
 function destroy(savemeta, keepPip){
     sourceGeneration++
+    if(online){
+        online.smoothness.destroy()
+        listener.send('vidaa', {active:false})
+    }
+    online = null
     cancelRestore()
 
     subsview(false)
@@ -1132,6 +1176,7 @@ export default {
     suspend,
     resume,
     video: ()=> video,
+    onlineInfo: ()=>online,
     normalization: ()=> normalization,
     saveParams,
     clearParamas,

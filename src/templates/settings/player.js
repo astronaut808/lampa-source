@@ -1,3 +1,5 @@
+import CustomConfig from '../../custom/config'
+
 let html = `<div>
     <div class="settings-param selector is--player" data-type="select" data-name="player">
         <div class="settings-param__name">#{settings_player_type}</div>
@@ -80,6 +82,13 @@ let html = `<div>
         <div class="settings-param__value"></div>
         <div class="settings-param__descr">#{settings_player_scale_descr}</div>
     </div>
+
+    ${CustomConfig.vidaa4kEnabled ? `
+    <div class="settings-param selector" data-type="select" data-name="vidaa_quality">
+        <div class="settings-param__name">VIDAA · HLS</div>
+        <div class="settings-param__value"></div>
+        <div class="settings-param__descr">#{vidaa_quality_hint}</div>
+    </div>` : ''}
 
     <div class="settings-param selector" data-type="select" data-name="player_hls_method">
         <div class="settings-param__name">#{settings_player_hls_title}</div>

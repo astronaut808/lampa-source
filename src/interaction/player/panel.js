@@ -250,6 +250,9 @@ function init(){
         update('peding', e.down)
     })
 
+    // A stale 'active:false' from the replaced source can arrive after the new 'start': never hide playinfo over an active torrent source
+    Video.listener.follow('vidaa', e=>Html.elem('playinfo').toggleClass('hide', !e.active && !(Player.playdata() || {}).torrent_hash))
+
     Video.listener.follow('canplay',()=>{
         canplay()
     })

@@ -21,6 +21,7 @@ const STALL_REPORT_DELAY = 2000
 const HEARTBEAT_INTERVAL = 30000
 const CONTROL_GRACE_MS = 5000
 const CONTROL_EVENT_LIMIT = 80
+const HLS_ERROR_LIMIT = 10
 const CHECKPOINT_WINDOW = 30
 
 let attempt = null
@@ -428,6 +429,7 @@ function diagnostics(current){
     }
 
     return {
+        ...(current.vidaa ? {vidaa: current.vidaa} : {}),
         sample_interval_ms: SAMPLE_INTERVAL,
         connection: connectionInfo(),
         recent_samples: samples.slice(-SAMPLE_LIMIT),
@@ -462,7 +464,8 @@ function report(current, outcome){
         phase: current.phase,
         outcome: outcome || current.outcome,
         app: {
-            version: Manifest.app_version
+            version: Manifest.app_version,
+            revision: '{__BUILD_REVISION__}'
         },
         device: deviceInfo(),
         content: current.content,
@@ -628,6 +631,8 @@ function beginAttempt(data){
         hls: {
             fragment_loaded_count: 0,
             error_count: 0,
+            warning_count: 0,
+            error_events: [],
             level_switch_count: 0,
             last_level: 0,
             last_fragment_duration_ms: 0,
@@ -722,7 +727,7 @@ function onStalled(){
 }
 
 function onError(event){
-    if(!attempt) return
+    if(!attempt || (event?.hls && event.fatal === false)) return
 
     attempt.error = event && event.error ? String(event.error) : 'unknown'
     attempt.fatal = Boolean(event && event.fatal)
@@ -758,9 +763,24 @@ function onMediaEvent(event){
     }
 }
 
+function onVidaa(event){
+    if(!attempt || !event.active) return
+    const info = Lampa.PlayerVideo.onlineInfo()
+    if(!info) return
+    const program = info.engine === 'HLS.js'
+    attempt.vidaa = {
+        mode: info.options.mode,
+        buffer: program && info.options.buffer,
+        recovery: program && info.options.recovery,
+        smoothness: info.smoothness.state,
+        recoveries: 0
+    }
+}
+
 function onEngine(event){
     if(!attempt) return
 
+    if(attempt.vidaa && !Lampa.PlayerVideo.onlineInfo()) delete attempt.vidaa
     event = event || {}
     attempt.stream.engine = firstSafeLabel([event.engine, event.name]) || 'unknown'
 
@@ -768,6 +788,50 @@ function onEngine(event){
         name: attempt.stream.engine,
         reason: event.version ? 'version-' + safeLabel(String(event.version)) : ''
     })
+}
+
+function hlsErrorSnapshot(current, event){
+    const now = timestamp()
+    const label = value=>typeof value === 'string' && /^[a-zA-Z0-9_-]{1,50}$/.test(value) ? value : ''
+    const result = {
+        at_ms: Math.max(0, Math.min(86400000, now - current.started_at)),
+        details: label(event.details),
+        fatal: Boolean(event.fatal),
+        control_active: now < current.control_grace_until
+    }
+    const video = videoElement()
+    if(!video) return result
+
+    const milliseconds = seconds=>Number.isFinite(seconds) && seconds >= 0 ? Math.min(86400000, Math.round(seconds * 1000)) : null
+    try{
+        const ready = video.readyState
+        if(Number.isInteger(ready) && ready >= 0 && ready <= 4) result.ready_state = ready
+        for(const key of ['seeking', 'paused']){
+            const value = video[key]
+            if(typeof value === 'boolean') result[key] = value
+        }
+        const position = video.currentTime
+        result.media_time_ms = milliseconds(position)
+        if(result.media_time_ms == null) return result
+
+        const ranges = video.buffered
+        if(!ranges || !Number.isInteger(ranges.length)) return result
+        let ahead = 0
+        for(let i = 0; i < Math.min(ranges.length, 32); i++){
+            const start = ranges.start(i)
+            const end = ranges.end(i)
+            if(!Number.isFinite(start) || !Number.isFinite(end) || end < start) return result
+            if(start > position){
+                result.gap_ms = milliseconds(start - position - ahead)
+                break
+            }
+            if(end >= position) ahead = Math.max(ahead, end - position)
+            if(i === 31 && ranges.length > 32 && !ahead) return result
+        }
+        result.buffer_ahead_ms = milliseconds(ahead)
+    }
+    catch(e){}
+    return result
 }
 
 function onHlsDiagnostic(event){
@@ -778,16 +842,25 @@ function onHlsDiagnostic(event){
 
     if(kind == 'fragment_loaded'){
         attempt.hls.fragment_loaded_count++
+        attempt.hls.last_throughput_bps = event.throughput_bps || 0
+        attempt.hls.last_bitrate_bps = event.bitrate_bps || 0
         attempt.hls.last_fragment_duration_ms = Math.max(0, Math.round(Number(event.duration_ms) || 0))
         attempt.hls.last_fragment_bytes = Math.max(0, Math.round(Number(event.bytes) || 0))
     }
     else if(kind == 'error'){
+        const snapshot = hlsErrorSnapshot(attempt, event)
         attempt.hls.error_count++
+        if(!snapshot.fatal) attempt.hls.warning_count++
+        attempt.hls.error_events.push(snapshot)
+        if(attempt.hls.error_events.length > HLS_ERROR_LIMIT) attempt.hls.error_events.shift()
         appendControlEvent(attempt, 'hls', {
-            name: firstSafeLabel([event.details, kind]),
-            reason: safeLabel(event.reason || ''),
+            name: snapshot.details || kind,
             fatal: event.fatal
         })
+    }
+    else if(kind == 'recovery'){
+        if(attempt.vidaa) attempt.vidaa.recoveries++
+        appendControlEvent(attempt, 'hls', {name: kind, reason: safeLabel(event.reason || '')})
     }
     else if(kind == 'level_switched'){
         attempt.hls.level_switch_count++
@@ -884,6 +957,7 @@ function init(){
     Lampa.PlayerVideo.listener.follow('astronaut:stalled', onStalled)
     Lampa.PlayerVideo.listener.follow('astronaut:command', onControl)
     Lampa.PlayerVideo.listener.follow('astronaut:media', onMediaEvent)
+    Lampa.PlayerVideo.listener.follow('vidaa', onVidaa)
     Lampa.PlayerVideo.listener.follow('astronaut:engine', onEngine)
     Lampa.PlayerVideo.listener.follow('astronaut:hls', onHlsDiagnostic)
     Lampa.PlayerVideo.listener.follow('error', onError)

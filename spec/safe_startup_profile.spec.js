@@ -40,6 +40,17 @@ describe('safe startup profile', () => {
         expect(libs).toContain("['hls/hls.js', 'dash/dash.js', 'qrcode/qrcode.js']")
     })
 
+    it('keeps VIDAA profiles opt-in across static and container builds', ()=>{
+        const standalone=fs.readFileSync(new URL('../public/runtime-config.js', import.meta.url),'utf8')
+        const defaults=generateRuntimeConfig()
+        const enabled=generateRuntimeConfig({LAMPA_VIDAA_4K_ENABLED:'true',LAMPA_VIDAA_BUFFER_ENABLED:'true',LAMPA_VIDAA_RECOVERY_ENABLED:'true'})
+        for(const name of ['vidaa4kEnabled','vidaaBufferEnabled','vidaaRecoveryEnabled']){
+            expect(standalone).toContain(name+': false')
+            expect(defaults).toContain(name+': false')
+            expect(enabled).toContain(name+': true')
+        }
+    })
+
     it('loads Shots only when runtime configuration enables it', () => {
         expect(libs).toContain('CustomConfig.shotsEnabled')
         expect(libs).toContain('/plugin/shots')
