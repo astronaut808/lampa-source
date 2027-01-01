@@ -201,6 +201,19 @@ describe('startup metrics server contract', ()=>{
     it('rejects malformed startup reports', ()=>{
         expect(normalizeStartup(null)).toBe(null)
         expect(normalizeStartup({schema_version: 2, attempt_id: 'a'})).toBe(null)
-        expect(normalizeStartup({schema_version: 1})).toBe(null)
+        expect(normalizeStartup({schema_version: 3})).toBe(null)
+    })
+
+    // CI smoke-kонтракт: POST '{"schema_version":1,"totals":{"ui_visible_ms":1234}}' без attempt_id должен проходить
+    // ingest (до-мержовое verbatim-поведение); attempt_id — опциональное allowlist-поле, а не обязательный gate
+    it('accepts the CI smoke payload with no attempt_id and returns an object storeStartup can take', ()=>{
+        let input = {schema_version: 1, totals: {ui_visible_ms: 1234}}
+        let normalized = normalizeStartup(input)
+
+        expect(normalized).not.toBe(null)
+        expect(normalized).toBeInstanceOf(Object)
+        expect(normalized).not.toHaveProperty('attempt_id')
+        expect(normalized.schema_version).toBe(1)
+        expect(normalized.totals.ui_visible_ms).toBe(1234)
     })
 })

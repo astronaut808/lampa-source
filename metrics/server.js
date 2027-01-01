@@ -628,15 +628,10 @@ function normalizeNetworkBatch(report){
 }
 
 function normalizeStartup(report){
-    if(
-        !report ||
-        typeof report !== 'object' ||
-        report.schema_version !== 1 ||
-        typeof report.attempt_id !== 'string' ||
-        !report.attempt_id
-    ){
-        return null
-    }
+    if(!report || typeof report !== 'object' || report.schema_version !== 1) return null
+
+    // attempt_id не обязателен (CI smoke-контракт и дедуп в storeStartup tolerant к отсутствию); реальный клиент шлёт всегда
+    let attemptId = text(report.attempt_id, 80)
 
     let app = report.app && typeof report.app === 'object' ? report.app : {}
     let device = report.device && typeof report.device === 'object' ? report.device : {}
@@ -659,7 +654,7 @@ function normalizeStartup(report){
     return {
         schema_version: 1,
         captured_at: text(report.captured_at, 40),
-        attempt_id: text(report.attempt_id, 80),
+        ...(attemptId ? {attempt_id: attemptId} : {}),
         app: {
             name: text(app.name, 40),
             version: text(app.version, 30)
