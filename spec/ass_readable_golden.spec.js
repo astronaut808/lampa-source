@@ -109,4 +109,26 @@ describe('ASS readable: голден трансформации (без регр
 
         expect(readable().dialogueStyles(Parser.parse(FIXTURE))).toEqual(['Bottom', 'Mostly', 'Top'])
     })
+
+    it('несуществующий стиль события без Default — фолбэк как у parser, не падение', ()=>{
+        const broken = [
+            '[Script Info]',
+            'ScriptType: v4.00+',
+            'PlayResY: 1080',
+            '',
+            '[V4+ Styles]',
+            'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Effect',
+            'Style: Special,Arial,40,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,5,10,10,10,',
+            '',
+            '[Events]',
+            'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+            'Dialogue: 0,0:00:01.00,0:00:02.00,Missing,,0,0,0,,Plain text with no style defined'
+        ].join('\n')
+
+        const doc = loadBrowserModule('src/interaction/player/subtitles/ass/parser.js', {}).parse(broken)
+
+        expect(()=>readable().dialogueStyles(doc)).not.toThrow()
+        expect(readable().dialogueStyles(doc)).toEqual([])
+        expect(readable().transform(broken, {stroke: true, backdrop: true, size: 'large'})).toBe(broken)
+    })
 })

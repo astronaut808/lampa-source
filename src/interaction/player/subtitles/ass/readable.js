@@ -88,7 +88,9 @@ function dialogueStyles(doc){
         st.total++
 
         let karaoke = text.indexOf('\\k') >= 0 || text.indexOf('\\K') >= 0
-        let band    = BAND.indexOf(eventAn(ev, doc.styles[ev.style] || doc.styles.Default)) >= 0
+        // тот же фолбэк стиля, что в parser.buildModel: неизвестный стиль → Default → первый определённый
+        let style   = doc.styles[ev.style] || doc.styles.Default || doc.styles[Object.keys(doc.styles)[0]] || {an: 2}
+        let band    = BAND.indexOf(eventAn(ev, style)) >= 0
 
         if(!karaoke && band && text.indexOf('\\pos') < 0 && text.indexOf('\\move') < 0) st.plain++
     })
