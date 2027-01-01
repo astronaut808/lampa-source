@@ -60,6 +60,7 @@ function setup(){
     const uiGlobals = {
         ...globals, Controller, Scroll,
         Platform: {mouse: ()=>false}, DeviceInput: {},
+        Lampa: {Listener: {follow: ()=>{}, send: ()=>{}}}, // upstream 3.5.8: select.init() follows Lampa.Listener 'resize_end'
         Template: {get: name=>new Box(name === 'modal' ? 'modal' : 'selectbox')}
     }
     Object.assign(Modal, loadBrowserModule('src/interaction/modal.js', uiGlobals))

@@ -1,4 +1,5 @@
 import Storage from '../../../core/storage/storage'
+import Level from './level'
 
 let context
 
@@ -54,7 +55,15 @@ function gainNode(value){
  * M = (L+R)/2 — центр, где голоса и закадровый перевод; S = (L-R)/2 — то, что разнесено по сторонам.
  * M приглушаем только в полосе речи, S поднимаем, собираем обратно: L' = M'+S', R' = M'-S'.
  */
-function VoiceChain(add){
+function VoiceChain(destination){
+    let nodes = []
+
+    function add(node){
+        nodes.push(node)
+
+        return node
+    }
+
     // Вход сводим в стерео: 5.1 — по правилам speakers (центр поровну в L и R), моно — L = R
     let input = add(gainNode(1))
 
@@ -152,7 +161,7 @@ function VoiceChain(add){
         output = trim
     }
 
-    output.connect(context.destination)
+    output.connect(destination)
 
     // Измеритель для полоски: M до фильтров и S после усиления. Сколько убрали из M — считаем по АЧХ фильтров,
     // чтобы не держать третий анализатор. Анализатор без выхода всё равно обрабатывает звук (automatic pull)
@@ -217,7 +226,9 @@ function VoiceChain(add){
      * up — доля, добавленная окружению (сторонам). Только голос — down на всю силу, только стороны — up, тишина — ноль.
      */
     this.meter = ()=>{
+        // Audio still works if this engine lacks the meter callbacks.
         if(typeof meter_mid.getFloatFrequencyData !== 'function' || typeof meter_side.getFloatFrequencyData !== 'function') return {down: 0, up: 0}
+
         meter_mid.getFloatFrequencyData(data_mid)
         meter_side.getFloatFrequencyData(data_side)
 
@@ -249,6 +260,11 @@ function VoiceChain(add){
         return meter
     }
 
+    this.destroy = ()=>{
+        nodes.forEach((node)=>{
+            node.disconnect()
+        })
+    }
 }
 
 // Порог выше уровня диалогов (в фильмах около -27..-24 дБ): сжимаются взрывы и громкая музыка.
@@ -264,11 +280,11 @@ let loud_steps = {
 /**
  * Подавление громких звуков (ночной режим): компрессор + trim
  */
-function LoudChain(add){
+function LoudChain(destination){
     if(typeof context.createDynamicsCompressor !== 'function') throw new Error('compressor not supported')
 
-    let compressor = add(context.createDynamicsCompressor())
-    let trim       = add(gainNode(1))
+    let compressor = context.createDynamicsCompressor()
+    let trim       = gainNode(1)
 
     compressor.knee.value    = 12
     compressor.attack.value  = 0.005
@@ -276,7 +292,7 @@ function LoudChain(add){
 
     compressor.connect(trim)
 
-    trim.connect(context.destination)
+    trim.connect(destination)
 
     let boost = 0
     let meter = {down: 0, up: 0}
@@ -313,6 +329,10 @@ function LoudChain(add){
         return meter
     }
 
+    this.destroy = ()=>{
+        compressor.disconnect()
+        trim.disconnect()
+    }
 }
 
 function disconnect(node){
@@ -320,32 +340,19 @@ function disconnect(node){
     catch(e){}
 }
 
-function createChain(Chain){
-    let nodes = []
-    try{
-        let chain = new Chain(node=>{nodes.push(node); return node})
-        chain.destroy = ()=>nodes.forEach(disconnect)
-        return chain
-    }
-    catch(error){
-        nodes.forEach(disconnect)
-        throw error
-    }
-}
-
 // Присеты со своей цепочкой: как создать и где хранится сила
 let presets = {
     voice: {
-        create: ()=>createChain(VoiceChain),
+        create: (destination)=> new VoiceChain(destination),
         storage: 'player_normalization_voice'
     },
     loud: {
-        create: ()=>createChain(LoudChain),
+        create: (destination)=> new LoudChain(destination),
         storage: 'player_normalization_loud'
     }
 }
 
-function Source(video){
+function Source(video, id){
     let analyser = context.createAnalyser()
     let volume   = context.createGain()
     let destroy  = false
@@ -412,25 +419,48 @@ function Source(video){
 
     // Prepare everything that can fail before redirecting the video's native audio.
     analyser.connect(volume)
-    volume.connect(context.destination)
-    let source
+
+    let source = null
+    let level  = null // общая громкость, null — не поддерживается
+
     try{
         source = context.createMediaElementSource(video)
+
         source.connect(analyser)
     }
     catch(error){
         disconnect(analyser)
         disconnect(volume)
+
         if(!source) throw error
+
         disconnect(source)
         source.connect(context.destination)
+
         this.visible = ()=>{}
+        this.boost   = ()=>0
         this.destroy = ()=>disconnect(source)
+
         return
     }
 
+    try{
+        level = new Level(context, id)
+
+        level.preset(Storage.get('player_normalization_preset','normal'))
+    }
+    catch(e){
+        console.log('Player','normalization level error:', e.message)
+    }
+
+    // Куда отдают звук обычная нормализация и присеты
+    let destination = level ? level.input : context.destination
+
+    //подключаем регулятор звука к выходу
+    volume.connect(destination)
+
     let preset = 'normal'
-    let chains = Object.create(null) // созданные цепочки присетов; null — не поддерживается
+    let chains = {}  // созданные цепочки присетов; null — не поддерживается
     let chain  = null // активная цепочка, null — обычная нормализация
     let step   = ''
     let bar_down = 0  // сглаженная полоска присета
@@ -499,7 +529,7 @@ function Source(video){
 
         if(config && typeof chains[name] == 'undefined'){
             try{
-                chains[name] = config.create()
+                chains[name] = config.create(destination)
             }
             catch(e){
                 chains[name] = null
@@ -522,13 +552,13 @@ function Source(video){
         // (с голосами — вместе с окружением, с компрессором — сжимала бы дважды)
         if(chain) setGain(1, true)
 
-        try {volume.connect(chain ? chain.input : context.destination)}
+        try {volume.connect(chain ? chain.input : destination)}
         catch(error){
             if(!chain) throw error
             chain.destroy()
             chains[name] = null
             chain = null
-            volume.connect(context.destination)
+            volume.connect(destination)
         }
     }
 
@@ -536,6 +566,7 @@ function Source(video){
 
     function update(){
         if(destroy) return
+
         frame = requestAnimationFrame(update)
 
         let time = now()
@@ -545,12 +576,21 @@ function Source(video){
 
         last_time = time
 
+        // Общая громкость меняется медленно, ей нужно настоящее время: при редких кадрах замер отставал бы
+        let level_dt = Math.min(dt, 1000)
+
         // После паузы вкладки / долгого кадра не прыгаем на весь путь сразу
         dt = Math.min(dt, 250)
 
         let preset_st = Storage.get('player_normalization_preset','normal')
 
         if(preset_st !== preset) applyPreset(preset_st)
+
+        if(level){
+            level.preset(preset_st)
+            level.mode(Storage.get('player_normalization_level','auto'))
+            level.update(level_dt)
+        }
 
         if(chain){
             let st_st = Storage.get(presets[preset].storage,'medium')
@@ -607,10 +647,18 @@ function Source(video){
         draw_html.toggleClass('normalization--visible',display)
     }
 
+    /**
+     * Сколько добавляет общая громкость, дБ
+     */
+    this.boost = ()=> level ? level.boost() : 0
+
     this.destroy = ()=>{
         if(destroy) return
+
         destroy = true
+
         if(frame !== null) cancelAnimationFrame(frame)
+
         disconnect(volume)
         disconnect(analyser)
         disconnect(source)
@@ -618,6 +666,8 @@ function Source(video){
         for(let name in chains){
             if(chains[name]) chains[name].destroy()
         }
+
+        if(level) level.destroy()
 
         chains = {}
         chain  = null
@@ -645,9 +695,15 @@ function Normalization(params = {}){
 
     let source
 
-    this.attach = (video)=>{
-        if(!source) source = new Source(video)
+    /**
+     * @param {HTMLVideoElement} video
+     * @param {string} id - фильм / сериал, для которого запоминается громкость
+     */
+    this.attach = (video, id)=>{
+        if(!source) source = new Source(video, id)
     }
+
+    this.boost = ()=> source ? source.boost() : 0
 
     this.visible = (status)=>{
         if(source) source.visible(status)

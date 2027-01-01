@@ -11,7 +11,7 @@ function harness(enabled=true){
     const Permit={token:'fixture',account:{token:'fixture',profile:{id:7}},access:true,sync:true,profile:{id:7}}
     const Request=loadBrowserModule('src/utils/reguest.js',{
         Subscribe,Arrays,Storage:{field:()=>false},Manifest:{cub_domain:'cub.invalid',cub_mirrors:[]},
-        Mirrors:{connected:()=>true},Platform:{is:()=>false},Date,console,
+        Hosts:{parse:()=>null,pick:()=>null,replace:url=>url,success:()=>{},fail:()=>{}},Mirrors:{connected:()=>true},Platform:{is:()=>false},Date,console,
         Lampa:{Listener:{send:vi.fn()}},$:{ajax:options=>requests.push(options)}
     })
     const Storage={get:(_,fallback)=>fallback,set:writes,listener:Subscribe()}

@@ -137,7 +137,7 @@ describe('public request compatibility and metrics', ()=>{
         const Request = loadBrowserModule('src/utils/reguest.js',{
             Subscribe,Arrays:{extend:(target,source)=>Object.assign(target,source)},
             Storage:{field:()=>false},Manifest:{cub_mirrors:[],cub_domain:'cub.invalid'},
-            Mirrors:{connected:()=>true},Platform:{is:()=>false},Date,console,
+            Hosts:{parse:()=>null,pick:()=>null,replace:url=>url,success:()=>{},fail:()=>{}},Mirrors:{connected:()=>true},Platform:{is:()=>false},Date,console,
             Lampa:{Listener:{send:(name,data)=>events.push({name,data})}},
             $:{ajax:options=>options.success({fixture:true},'success',{status:206})}
         })

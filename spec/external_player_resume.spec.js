@@ -4,7 +4,8 @@ import vm from 'node:vm'
 
 const source=fs.readFileSync(new URL('../src/interaction/player.js',import.meta.url),'utf8')
 function builders(appleTV=false){
-    const start=source.indexOf('function resumeSeconds(')
+    // upstream 3.5.8 added externalFileName() just before the url builders; slice from it
+    const start=source.indexOf('function externalFileName(')
     const end=source.indexOf('function externalPlayer(',start)
     if(start<0 || end<0) throw new Error('player helpers not found')
     return vm.runInNewContext(source.slice(start,end)+'\n({vidhubPlayUrl,senplayerPlayUrl})',{

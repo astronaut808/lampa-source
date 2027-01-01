@@ -162,7 +162,8 @@ function select(callback){
                                 value: '',
                                 free: true,
                                 nosave: true,
-                                nomic: true
+                                nomic: true,
+                                confirmOnly: true
                             },(name)=>{
                                 Controller.toggle(controller)
 

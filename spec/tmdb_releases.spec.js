@@ -18,7 +18,7 @@ function setup(enabled = false){
         Permit: {}, CustomConfig: {fastStartupEnabled: true, progressiveCardEnabled: true},
         Utils: {addSource: data=>data}, Lang: {translate: key=>key},
         ContentRows: {call: ()=>{}, named: (name,title,loader)=>loader},
-        Api: {partKeywords: ()=>()=>{}, partPersons: ()=>()=>{}, partNext: (parts, limit)=>parts.slice(0, limit).forEach(part=>part(()=>{}))}
+        Api: {partKeywords: ()=>()=>{}, partKeyword: ()=>()=>{}, partPersons: ()=>()=>{}, partNext: (parts, limit)=>parts.slice(0, limit).forEach(part=>part(()=>{}))}
     })
     const movie = (id = 1)=>({id, title: 'Movie', release_date: '2026-10-01'})
     function dates(request, date = '2026-10-10'){

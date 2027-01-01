@@ -14,6 +14,7 @@ import Platform from '../platform'
 import Android from '../android'
 import Bell from '../../interaction/bell'
 import DeviceInput from '../../interaction/device_input'
+import Display from '../../interaction/keyboard/display'
 
 function init(){
     Settings.listener.follow('open',(e)=>{
@@ -323,10 +324,7 @@ function manual(callback){
     })
 
     keyboard = new window.SimpleKeyboard.default({
-        display: {
-            '{BKSP}': '&nbsp;',
-            '{ENTER}': '&nbsp;',
-        },
+        display: Display.labels(),
 
         layout: {
             'default': [
@@ -352,6 +350,8 @@ function manual(callback){
             }
         }
     })
+
+    Display.grid($('.simple-keyboard'))
 
     let keys = $('.simple-keyboard .hg-button').addClass('selector')
     

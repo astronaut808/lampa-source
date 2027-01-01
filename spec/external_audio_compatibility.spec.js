@@ -93,6 +93,7 @@ function menu(){
     const Controller={enabled:()=>({name:'player_panel'}),toggle:vi.fn(),add:vi.fn(),windowOpen:()=>1,windowClose:vi.fn()}
     const Select=loadBrowserModule('src/interaction/select.js',{
         Subscribe,Controller,window:{innerWidth:1000},$:()=>body,
+        Lampa:{Listener:Subscribe()}, // upstream 3.5.8: select.init() follows Lampa.Listener 'resize_end'
         Activity:{mixState:vi.fn()},Utils:{capitalizeFirstLetter:x=>x},DeviceInput:{},
         Template:{get:(_,data)=>{const box=new Box();if(data)items.push({data,box});return box}},
         Scroll:class{render(){return new Box()}body(){return new Box()}clear(){items.length=0}reset(){}append(){}addSwipeDown(){}}
