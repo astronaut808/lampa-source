@@ -57,6 +57,12 @@ function fakeLocalStorage(){
         getItem(key){
             return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null
         },
+        key(i){
+            return Object.keys(data)[i] ?? null
+        },
+        get length(){
+            return Object.keys(data).length
+        },
         setItem(key, value){
             let used = Object.keys(data).reduce((a, k)=> a + (k == key ? 0 : data[k].length), 0)
 
@@ -399,23 +405,42 @@ suite('clear', ()=>{
 })
 
 suite('getsize', ()=>{
-    test('does not keep the test key between measurements', async ()=>{
+    test('uses storage estimate without any writes', async ()=>{
         await start()
 
-        vi.useFakeTimers()
+        let spy = vi.spyOn(local, 'setItem')
 
-        Storage.getsize(()=>{})
+        vi.stubGlobal('navigator', { storage: { estimate: ()=>Promise.resolve({ quota: 1048576, usage: 248576 }) } })
 
-        vi.advanceTimersByTime(250)
+        let size = null
 
+        Storage.getsize((s)=> size = s)
+
+        await flush()
+
+        expect(size).toBe(1048576 - 248576)
+        expect(spy).not.toHaveBeenCalled()
         expect(local.getItem('testsize')).toBe(null)
+    })
 
-        local.limit = 0
+    test('without estimate counts localStorage value lengths, writing nothing', async ()=>{
+        await start()
 
-        vi.advanceTimersByTime(100)
+        vi.stubGlobal('navigator', {})
 
-        vi.useRealTimers()
+        let spy = vi.spyOn(local, 'setItem')
 
+        local.setItem('a', 'x'.repeat(1024))
+        local.setItem('b', 'y'.repeat(2048))
+
+        spy.mockClear()
+
+        let size = null
+
+        Storage.getsize((s)=> size = s)
+
+        expect(size).toBe(5000 * 1024 - 3072)
+        expect(spy).not.toHaveBeenCalled()
         expect(local.getItem('testsize')).toBe(null)
     })
 

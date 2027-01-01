@@ -555,7 +555,7 @@ function erase(name){
 }
 
 /**
- * Получить размер данных в localStorage
+ * Оценить свободное место (байты): navigator.storage.estimate, без неё — квота localStorage минус занятый объём. Без записей
  * @doc
  * @name getsize
  * @alias Storage
@@ -563,27 +563,31 @@ function erase(name){
  */
 
 function getsize(call){
-    if (localStorage) {
-        let i = 0
-        let t = setInterval(()=>{
-            i += 250
-
-            try {
-                localStorage.setItem('testsize', new Array((i * 1024) + 1).join('a'))
-                localStorage.removeItem('testsize')
-            } 
-            catch (e) {
-                localStorage.removeItem('testsize')
-                
-                clearInterval(t)
-            }
-
-            call((i - 250) * 1024)
-        },100)
+    if (navigator.storage && navigator.storage.estimate) {
+        navigator.storage.estimate().then((res)=>{
+            call(Math.max(0, (res.quota || 0) - (res.usage || 0)))
+        }, ()=>{
+            call(localFree())
+        })
     }
     else{
-        call(5000 * 1024)
+        call(localFree())
     }
+}
+
+function localFree(){
+    if (!localStorage) return 5000 * 1024
+
+    let used = 0
+
+    for (let i = 0; i < localStorage.length; i++){
+        let value = localStorage.getItem(localStorage.key(i))
+
+        if (value) used += value.length
+    }
+
+    // старый WebKit даёт около 5 МБ под localStorage — та же константа, что и без localStorage
+    return Math.max(0, 5000 * 1024 - used)
 }
 
 export default {
