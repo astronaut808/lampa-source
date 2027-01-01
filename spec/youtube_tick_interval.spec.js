@@ -28,7 +28,7 @@ describe('youtube tick interval sync (аудит 2027-01 4)', ()=>{
             Lang: {translate: x=>x},
             Subscribe,
             console: {log: vi.fn(), error: vi.fn(), warn: vi.fn()},
-            window: {addEventListener: (name, fn)=>{ if(name === 'message') messages.push(fn) }},
+            window: {addEventListener: (name, fn)=>{ if(name === 'message') messages.push(fn) }, location: {protocol: 'https:', href: 'https://lampa.example/'}},
             document: {createElement: ()=>new FakeFrame()},
             Manifest: {github_lampa: 'https://example.invalid/'},
             setInterval: (fn, ms)=>{ intervals.push({fn, ms}); return intervals.length },

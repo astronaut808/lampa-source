@@ -196,7 +196,9 @@ function YouTube(call_video){
     function createFrame(videoId){
         if(frame) return
 
-		let url = Manifest.github_lampa + 'youtube.html?bridgeId=' + bridgeId + '&videoId=' + videoId + '&autoplay=1&controls=1&mute=0&start=0'
+        // Аудит 2027-01 3.5: на http(s)-origin мост локальный (public/youtube.html в сборке),
+        // условие зеркалит services/libs.js — remote только для file:// и расширений
+        let url = (window.location.protocol == 'file:' || window.location.href.indexOf('chrome-extension') > -1 ? Manifest.github_lampa : './') + 'youtube.html?bridgeId=' + bridgeId + '&videoId=' + videoId + '&autoplay=1&controls=1&mute=0&start=0'
 
         frame = document.createElement('iframe')
         frame.className = 'player-video__youtube-bridge-frame'
