@@ -99,7 +99,8 @@
 
 		function startTimer(){
 			stopTimer()
-			timer = setInterval(tick, 100)
+			// 250ms — sync with player/youtube.js timeupdate
+			timer = setInterval(tick, 250)
 		}
 
 		function stopTimer(){

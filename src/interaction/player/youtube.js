@@ -121,9 +121,10 @@ function YouTube(call_video){
             listener.send('loadeddata')
 
             clearInterval(timeupdate)
+            // 250ms — sync with public/youtube.html bridge tick
             timeupdate = setInterval(() => {
                 if(video._playerState !== 2) listener.send('timeupdate')
-            }, 100)
+            }, 250)
 
             if(needclick) listener.send('playing')
             return
