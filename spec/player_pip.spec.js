@@ -95,6 +95,7 @@ function setup({vidaa, engine = 'native', normalization = false, gst = false, de
     }
     globals.$ = $
     const hls = {
+        update: vi.fn(),
         destroy: vi.fn(()=>engine === 'hls'), destroyParser: vi.fn(), setupAudioTracks: ()=>null, buildLevels: ()=>null,
         detach: vi.fn(()=>true), attach: vi.fn(()=>true),
         shouldUseProgram: ()=>({use_program: engine === 'hls', hls_native: true, options:vidaa}),
@@ -744,5 +745,24 @@ describe('screensaver restore guards', ()=>{
         video.paused = false
         video.emit('seeked')
         expect(video.paused).toBe(true)
+    })
+})
+
+// Аудит 2027-01 ч.2 №9 (план 2.6): videosize слать только при изменении размеров, а не каждый timeupdate-тик
+describe('videosize broadcast on timeupdate ticks', ()=>{
+    it('sends videosize once per size change, not once per tick', ()=>{
+        const s = setup()
+        s.start()
+        const sizes = []
+        s.Video.listener.follow('videosize', e=>sizes.push(e))
+        const video = s.Video.video()
+        video.videoWidth = 1280; video.videoHeight = 720
+        video.emit('timeupdate')
+        video.emit('timeupdate')
+        expect(sizes).toEqual([{width:1280,height:720}])
+        video.videoWidth = 1920; video.videoHeight = 1080
+        video.emit('timeupdate')
+        expect(sizes).toHaveLength(2)
+        expect(sizes[1]).toEqual({width:1920,height:1080})
     })
 })

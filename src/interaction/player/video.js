@@ -64,6 +64,22 @@ let click_nums = 0
 let click_timer
 let pause_timer
 
+let videosize_sent = null
+
+/**
+ * Аудит 2027-01 ч.2 №9: размеры меняются раз за фильм, а timeupdate тикает ~4/с —
+ * шлём videosize только при изменении. loadeddata зовёт с force (первый кадр нового источника).
+ */
+function send_videosize(force){
+    let size = {width: video.videoWidth, height: video.videoHeight}
+
+    if(!force && videosize_sent && videosize_sent.width == size.width && videosize_sent.height == size.height) return
+
+    videosize_sent = size
+
+    listener.send('videosize', size)
+}
+
 function diagnostic(channel, data){
     if(online && (channel === 'command' || channel === 'media' || data?.kind === 'recovery')) online.smoothness.resetControl()
     listener.send('astronaut:' + channel, data || {})
@@ -285,7 +301,7 @@ function bind(){
     video.addEventListener('timeupdate', function() {
         if(rewind_position == 0 && !video.rewind && !restoring && !suspended) listener.send('timeupdate', {duration: video.duration, current: video.currentTime})
 
-        listener.send('videosize',{width: video.videoWidth, height: video.videoHeight})
+        send_videosize()
 
         scale()
 
@@ -300,7 +316,7 @@ function bind(){
         if(reattached){
             reattached = false
 
-            listener.send('videosize',{width: video.videoWidth, height: video.videoHeight})
+            send_videosize(true)
 
             scale()
 
@@ -310,7 +326,7 @@ function bind(){
         Segments.adjust(video.duration)
         if(sourcePlayback && sourcePlayback.paused) loader(false)
 
-        listener.send('videosize',{width: video.videoWidth, height: video.videoHeight})
+        send_videosize(true)
         listener.send('loadeddata',{duration: video.duration, current: video.currentTime})
 
         scale()
