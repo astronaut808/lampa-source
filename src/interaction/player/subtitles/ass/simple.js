@@ -113,7 +113,6 @@ function SimpleAss(host){
     let last_t     = null
     let last_rect  = null
     let last_layout_check = 0
-    let last_run   = 0
     let raf        = 0
     let running    = false
     let scale      = {sx: 1, sy: 1, bs: 1}
@@ -122,7 +121,6 @@ function SimpleAss(host){
     let destroyed = false
 
     this.fallbackFont = ''
-    this.minInterval  = 0
 
     root.className = 'player-video__ass'
     root.style.cssText = 'position:fixed;overflow:hidden;pointer-events:none;display:none;'
@@ -467,10 +465,6 @@ function SimpleAss(host){
         if(!running) return
 
         raf = requestAnimationFrame(tick)
-
-        if(self.minInterval && now - last_run < self.minInterval) return
-
-        last_run = now
 
         if(!doc) return
 
