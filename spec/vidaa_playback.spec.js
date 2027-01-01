@@ -31,10 +31,10 @@ function setup({enabled=true,ua='Hisense VIDAA',mode='priority',buffer=true,reco
         }
         set currentLevel(level){this.manualLevel=level}
         get currentLevel(){return this.manualLevel<0 ? 0 : this.manualLevel}
-        on(k,fn){this.handlers[k]=fn}
-        once(k,fn){this.on(k,(...args)=>{delete this.handlers[k];fn(...args)})}
-        off(k){delete this.handlers[k]}
-        emit(k,e){this.handlers[k]?.(k,e)}
+        on(k,fn){(this.handlers[k] ||= []).push([fn,fn])}
+        once(k,fn){const wrap=(...args)=>{this.off(k,fn);fn(...args)};(this.handlers[k] ||= []).push([wrap,fn])}
+        off(k,fn){const rest=(this.handlers[k] || []).filter(e=>fn && e[1]!==fn); if(rest.length) this.handlers[k]=rest; else delete this.handlers[k]}
+        emit(k,e){(this.handlers[k] || []).slice().forEach(([fn])=>fn(k,e))}
         attachMedia(v){this.media=v}
         detachMedia(){this.media=null;this.audioTrack=this.subtitleTrack=-1}
         startLoad=vi.fn()
@@ -158,20 +158,28 @@ describe('VIDAA HLS profile',()=>{
         fixed.hls.emit('parsed')
         expect(fixed.hls.loadLevel).toBe(1)
     })
-    it('keeps the stock bitrate source and emits no fragment events without a profile',()=>{
+    it('keeps the stock bitrate source and baseline diagnostic forms without a profile',()=>{
         const {hls,stream,callbacks,Info}=setup({enabled:false})
         hls.streamController={fragLastKbps:2500,fragPlaying:{baseurl:'x',stats:{total:1000000}}}
-        hls.emit('fragment',{frag:{type:'main',duration:4,stats:{loaded:3000000,loading:{start:0,end:500}}}})
+        hls.emit('fragment',{stats:{trequest:1000,tload:1500,loaded:3000000}})
+        hls.emit('fragment',{stats:{}})
         hls.emit('switch',{level:1})
         expect(stream.fragment()).toBeNull()
-        expect(callbacks.diagnostic).not.toHaveBeenCalled()
+        expect(callbacks.diagnostic).toHaveBeenNthCalledWith(1,{kind:'fragment_loaded',duration_ms:500,bytes:3000000})
+        expect(callbacks.diagnostic).toHaveBeenNthCalledWith(2,{kind:'fragment_loaded',duration_ms:0,bytes:0})
+        expect(callbacks.diagnostic).toHaveBeenNthCalledWith(3,{kind:'level_switched',level:1})
         expect(hls.config.maxBufferLength).toBeUndefined()
         stream.bitrate(10)
         expect(Info.set).toHaveBeenCalledWith('bitrate','title_channel 2.50 speed_mb &nbsp;•&nbsp; torrent_item_bitrate ~0.80 speed_mb &nbsp;•&nbsp; title_buffer 10s')
         const active=setup()
         active.hls.emit('fragment',{frag:{type:'main',duration:4,stats:{loaded:3000000,loading:{start:0,end:500}}}})
+        active.hls.emit('fragment',{frag:{type:'audio',stats:{loaded:1,loading:{start:0,end:1}}}})
+        active.hls.emit('switch',{level:1})
         active.stream.bitrate(120)
         expect(active.Info.set).toHaveBeenCalledWith('bitrate',expect.stringContaining('title_channel 48.00 speed_mb'))
+        expect(active.callbacks.diagnostic).toHaveBeenCalledWith({kind:'fragment_loaded',bytes:3000000,duration_ms:500,bitrate_bps:6000000,throughput_bps:48000000})
+        expect(active.callbacks.diagnostic).toHaveBeenCalledWith({kind:'level_switched',level:1})
+        expect(active.callbacks.diagnostic).not.toHaveBeenCalledWith(expect.objectContaining({kind:'fragment_loaded',bytes:1}))
     })
 })
 
@@ -321,5 +329,46 @@ describe('bounded recovery',()=>{
         expect(callbacks.play).not.toHaveBeenCalled()
         expect(callbacks.error).not.toHaveBeenCalled()
         expect(vi.getTimerCount()).toBe(0)
+    })
+    it('drops a cancelled media-attach listener without reviving the dead source',()=>{
+        const {stream,hls,callbacks}=setup({recovery:true})
+        hls.emit('error',{type:'media',details:'decode',fatal:true})
+        vi.advanceTimersByTime(1)
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        stream.destroy()
+        hls.emit('attached')
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        expect(callbacks.play).not.toHaveBeenCalled()
+    })
+    it('leaves the stream to hls.js when a starvation series outlives the quota',()=>{
+        const {hls,callbacks,events}=setup({recovery:true})
+        vi.advanceTimersByTime(7100)
+        expect(hls.startLoad).toHaveBeenCalledWith(42)
+        events.playing()
+        vi.advanceTimersByTime(20000)
+        expect(hls.startLoad).toHaveBeenCalledOnce()
+        expect(callbacks.error).not.toHaveBeenCalled()
+    })
+    it('cancels a paused fatal decoder recovery at its watchdog deadline',()=>{
+        const {stream,hls,callbacks}=setup({recovery:true})
+        hls.emit('error',{type:'media',details:'decode',fatal:true})
+        stream.pauseRecovery()
+        vi.advanceTimersByTime(1)
+        expect(callbacks.reattach).toHaveBeenCalledOnce()
+        vi.advanceTimersByTime(15000)
+        expect(callbacks.error).not.toHaveBeenCalled()
+        hls.emit('attached')
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        stream.destroy()
+        expect(vi.getTimerCount()).toBe(0)
+    })
+    it('restarts at a fresh seek target captured during detach',()=>{
+        const {hls,video}=setup({recovery:true})
+        hls.emit('error',{type:'media',details:'decode',fatal:true})
+        vi.advanceTimersByTime(1)
+        video.seeking=true
+        video.currentTime=77
+        hls.emit('attached')
+        expect(hls.startLoad).toHaveBeenCalledWith(77)
     })
 })
