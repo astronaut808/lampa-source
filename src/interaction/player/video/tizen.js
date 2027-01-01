@@ -336,15 +336,13 @@ function AVPlay(call_video){
             listener.send('timeupdate')
 
 			if(change_scale_later){
-				change_scale_later = false
-
 				changeScale(change_scale_later)
+				change_scale_later = false
 			}
 
 			if(change_speed_later){
-				change_speed_later = false
-
 				changeSpeed(change_speed_later)
+				change_speed_later = false
 			}
 		},
 
