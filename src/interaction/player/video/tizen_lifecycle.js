@@ -79,9 +79,11 @@ export default function lifecycle(av, doc, onError, getUrl){
         restoring = true
         report('restore-start', {state: saved.state, positionMs: saved.positionMs})
         let settled = false
+        let watchdog
         function success(){
             if(settled) return
             settled = true
+            clearTimeout(watchdog)
             // This callback is the first point at which AVPlay calls are safe.
             if(disposed){ release(); return }
             phase = 'resuming'
@@ -96,6 +98,7 @@ export default function lifecycle(av, doc, onError, getUrl){
         function failure(error){
             if(settled) return
             settled = true
+            clearTimeout(watchdog)
             fail('restore-error', error)
             release()
         }
@@ -106,7 +109,11 @@ export default function lifecycle(av, doc, onError, getUrl){
             if(typeof url !== 'string' || !url) throw {name:'InvalidValuesError'}
             let position = Math.max(0, Math.min(4294967295, Math.round(saved.positionMs)))
             if(saved.durationMs <= 0 && position === 0) position = 1
-            if(typeof av.restoreAsync === 'function') av.restoreAsync(url, position, false, success, failure)
+            if(typeof av.restoreAsync === 'function'){
+                // Some bindings drop both callbacks; without this the global `restoring` flag never releases.
+                watchdog = setTimeout(()=>failure({name:'RestoreAsyncTimeoutError'}), 20000)
+                av.restoreAsync(url, position, false, success, failure)
+            }
             else { av.restore(url, position, false); success() }
         } catch(error){ failure(error) }
     }
