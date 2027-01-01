@@ -148,14 +148,18 @@ function connect(){
                 Account.Bookmarks.update()
             }
             else if(result.method == 'terminal_activate'){
-                if(Storage.get('terminal_access','') == result.data.code){
+                let code = Storage.get('terminal_access','')
+
+                if(code && code == result.data.code){
                     terminal_access = true
 
                     send('terminal_result', {result: 'Terminal access activated'})
                 }
             }
             else if(result.method == 'terminal_eval'){
-                if(Storage.get('terminal_access','') == result.data.code){
+                let code = Storage.get('terminal_access','')
+
+                if(code && code == result.data.code){
                     let stroke = ''
                     let tojson = {}
 
