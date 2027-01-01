@@ -111,7 +111,15 @@ function launchPick(){
             }
 
             new_notices.forEach(noty => {
-                let info = JSON.parse(noty.data)
+                let info
+
+                try{
+                    info = JSON.parse(noty.data)
+                }
+                catch(e){
+                    console.log('Tizen','bad notice:', e.message)
+                    return
+                }
 
                 section.tiles.push(cardToTile(info.card,info.type == 'new_episode' ? Lang.translate('notice_new_episode') : Lang.translate('notice_in_quality')))
             })
@@ -159,8 +167,18 @@ function deepLink(){
 
         for (var i = 0; i < appControlData.length; i++) { 
             if (appControlData[i].key == 'PAYLOAD') { 
-                let action_data = JSON.parse(appControlData[i].value[0]).values
-                let json = JSON.parse(action_data)
+                let json
+
+                try{
+                    let action_data = JSON.parse(appControlData[i].value[0]).values
+
+                    json = JSON.parse(action_data)
+                }
+                catch(e){
+                    console.log('Tizen','bad payload:', e.message)
+                }
+
+                if(!json) continue
 
                 window.start_deep_link = {
                     url: json.url,
