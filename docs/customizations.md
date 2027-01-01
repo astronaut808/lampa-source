@@ -29,6 +29,9 @@
 | `LAMPA_PLAYBACK_METRICS_ENABLED` | `true` | Локальная диагностика воспроизведения |
 | `LAMPA_CARD_METRICS_ENABLED` | `true` | Локальная диагностика открытия карточек |
 | `LAMPA_NETWORK_METRICS_ENABLED` | `true` | Пассивная диагностика запросов сетевого слоя Lampa |
+| `LAMPA_VIDAA_4K_ENABLED` | `false` | Экспериментальный HLS-профиль для VIDAA/Hisense: качество до 4K, движок и панель на онлайн-HLS. Подробности — `docs/playback-diagnostics.md` |
+| `LAMPA_VIDAA_BUFFER_ENABLED` | `false` | Расширенный буфер HLS.js в профиле VIDAA; требует `LAMPA_VIDAA_4K_ENABLED` |
+| `LAMPA_VIDAA_RECOVERY_ENABLED` | `false` | Ограниченное восстановление HLS.js в профиле VIDAA; требует `LAMPA_VIDAA_4K_ENABLED` |
 
 Флаги не должны менять авторизацию CUB, синхронизацию аккаунта, загрузку пользовательских плагинов, HLS/DASH или внешние источники воспроизведения.
 

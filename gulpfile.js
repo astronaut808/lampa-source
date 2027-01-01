@@ -376,9 +376,6 @@ function uglify_task() {
         .pipe(replace('{__APP_BUILD__}', full_date))
         .pipe(replace('{__BUILD_REVISION__}', buildRevision))
         .pipe(concat('app.min.js')).pipe(dest(dstFolder));
-
-
-    return src([dstFolder+'app.js']).pipe(concat('app.min.js')).pipe(dest(dstFolder));
 }
 
 function test(done){
