@@ -329,8 +329,22 @@ function YouTube(call_video){
                 }, 10000)
             }
 
+            // Аудит 2027-01 3.2a: лимит ~10с (200 × 50мс) — если мост так и не прислал
+            // bridgeReady, показываем штатный оверлей вместо бесконечного 20Hz-цикла
+            let waits = 0
             const waitFrame = () => {
                 if(!frameReady){
+                    if(++waits >= 200){
+                        object.find('.player-video__youtube-noplayed')
+                            .removeClass('hide')
+                            .find('div')
+                            .text(Lang.translate('player_youtube_no_support'))
+                        object.addClass('ended')
+                        if(needclick) object.find('.player-video__youtube-needclick').remove()
+                        clearTimeout(timetapplay)
+                        return
+                    }
+
                     timer_wait = setTimeout(waitFrame, 50)
                     return
                 }
