@@ -815,7 +815,7 @@ function hlsErrorSnapshot(current, event){
         if(result.media_time_ms == null) return result
 
         const ranges = video.buffered
-        if(!ranges || !Number.isInteger(ranges.length) || ranges.length < 0) return result
+        if(!ranges || !Number.isInteger(ranges.length)) return result
         let ahead = 0
         for(let i = 0; i < Math.min(ranges.length, 32); i++){
             const start = ranges.start(i)

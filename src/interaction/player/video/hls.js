@@ -208,7 +208,22 @@ function createProgram(src, videoEl, playdata, callbacks, options){
 
     if(Hls.Events.FRAG_LOADED){
         instance.on(Hls.Events.FRAG_LOADED, function(_, data){
-            if(!current() || !profile) return
+            if(!current()) return
+            if(!profile){
+                // Baseline vanilla schema, emitted for every event; the fragment cache and filters are profile-only.
+                let stats = data && data.stats || {}
+                let started = Number(stats.trequest) || 0
+                let finished = Number(stats.tload) || 0
+
+                if(callbacks.diagnostic){
+                    callbacks.diagnostic({
+                        kind: 'fragment_loaded',
+                        duration_ms: Math.max(0, Math.round(finished - started)),
+                        bytes: Math.max(0, Math.round(Number(stats.loaded || stats.total) || 0))
+                    })
+                }
+                return
+            }
             const frag = data && data.frag
             if(!frag || (frag.type && frag.type !== 'main') || frag.sn === 'initSegment' || frag.bitrateTest) return
             fragment = fragmentStats(data)
@@ -218,9 +233,9 @@ function createProgram(src, videoEl, playdata, callbacks, options){
 
     if(Hls.Events.LEVEL_SWITCHED){
         instance.on(Hls.Events.LEVEL_SWITCHED, function(_, data){
-            if(!current() || !profile) return
+            if(!current()) return
             let levelIndex = data && data.level
-            if(profile.buffer){
+            if(profile && profile.buffer){
                 const rate = instance.levels[levelIndex]?.bitrate
                 // The time floor in HLS.js can override the byte target on high-bitrate variants.
                 if(rate > 0) instance.config.maxBufferLength = Math.max(12, Math.min(40, Math.floor(8 * instance.config.maxBufferSize / rate)))

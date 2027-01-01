@@ -96,9 +96,10 @@ function monitor(hls, video, src, callbacks){
             else network = true
             callbacks.diagnostic({kind:'recovery', reason:kind})
             if(!active()) return
-            if(!paused) deadline = setTimeout(()=>{
+            // The watchdog is armed even while paused, so a recovery that never lands cannot hang the stream; it cancels on pause and fails only otherwise.
+            deadline = setTimeout(()=>{
                 if(!active()) return
-                if(blocked() || (!manifest && video.paused && !attached)) cancel()
+                if(paused || blocked() || (video.paused && !manifest && !attached)) cancel()
                 else fail()
             }, 15000)
             try{
@@ -113,7 +114,8 @@ function monitor(hls, video, src, callbacks){
                 attached = ()=>{
                     attached = null
                     if(!active() || hls.media !== video) return
-                    hls.startLoad(position)
+                    // A seek during detach/attach makes the captured position stale; honor the fresh target instead.
+                    hls.startLoad(video.seeking ? video.currentTime : position)
                     if(!active()) return
                     if(audio >= 0 && hls.audioTrack !== audio) hls.audioTrack = audio
                     if(subtitle >= 0 && hls.subtitleTrack !== subtitle) hls.subtitleTrack = subtitle
@@ -140,7 +142,11 @@ function monitor(hls, video, src, callbacks){
         let issue = detectIssue(samples)
         if(issue && issue === previous && !deadline){
             const kind = issue === 'buffer_starvation' ? 'network' : 'media'
-            if(!recover(kind, false)) fail()
+            // Quota exhaustion must not kill playback: hls.js keeps its own error handling, so never fail() from here.
+            if(!recover(kind, false)){
+                samples = []
+                previous = ''
+            }
             return
         }
         previous = issue

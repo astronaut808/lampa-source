@@ -693,9 +693,9 @@ function loader(status){
         if(typeof Hls !== 'undefined'){
             let { use_program, hls_native, options } = HlsStream.shouldUseProgram(video, Player.playdata(), src, TV.playning())
             if(options){
+                if(!current()) return
                 online = {options, engine:use_program ? 'HLS.js' : 'Native HLS', waiting:0, recoveries:0, smoothness:createSmoothness(video, ()=>online?.started)}
                 listener.send('vidaa', {active:true})
-                if(!current()) return
             }
 
             console.log('Player','use program hls:', use_program, 'hlsjs support:', Hls.isSupported())
