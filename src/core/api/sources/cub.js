@@ -733,7 +733,7 @@ function extensions(call){
         }
     }
     
-    network.timeout(5000)
+    headers.timeout = 5000 // запрос в экземпляре network не один — таймаут только для этого вызова
     network.silent(Utils.protocol() + Manifest.cub_domain + '/api/extensions/list', (result)=>{
     //network.silent('http://localhost:3100/api/extensions/list', (result)=>{
         if(result.secuses){
