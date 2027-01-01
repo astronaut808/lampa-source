@@ -744,6 +744,7 @@ function loader(status){
                     },
                     error: (msg, fatal) => listener.send('error', {error: msg, fatal, hls: true}),
                     subtitles: (subs) => listener.send('subs', {subs}),
+                    levels: (levels, current) => listener.send('levels', {levels, current}),
                     diagnostic: (data)=>{
                         if(online && data.kind === 'recovery') online.recoveries++
                         diagnostic('hls', data)

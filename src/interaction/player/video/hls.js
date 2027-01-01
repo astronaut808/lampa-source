@@ -194,7 +194,8 @@ function createProgram(src, videoEl, playdata, callbacks, options){
     instance.on(Hls.Events.MANIFEST_PARSED, function(){
         if(!current()) return
         if(!profile){
-            instance.currentLevel = levelDefault(instance)
+            // startLevel keeps ABR free: currentLevel would pin the level and block auto-downgrade on weak lines
+            instance.startLevel = levelDefault(instance)
             return
         }
         const best = Vidaa.chooseLevel(instance.levels)
@@ -236,6 +237,10 @@ function createProgram(src, videoEl, playdata, callbacks, options){
             const rate = instance.levels[levelIndex]?.bitrate
             // The time floor in HLS.js can override the byte target on high-bitrate variants.
             if(rate > 0) instance.config.maxBufferLength = Math.max(12, Math.min(40, Math.floor(8 * instance.config.maxBufferSize / rate)))
+        }
+        if(!profile && callbacks.levels){
+            const built = buildLevels()
+            if(built) callbacks.levels(built.levels, built.current)
         }
         if(callbacks.diagnostic){
             callbacks.diagnostic({kind: 'level_switched', level: Number(levelIndex) || 0})
