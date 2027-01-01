@@ -10,13 +10,14 @@ const torserver = fs.readFileSync(new URL('../src/interaction/torserver.js', imp
 const socket = fs.readFileSync(new URL('../src/core/socket.js', import.meta.url), 'utf8')
 const accountTimeline = fs.readFileSync(new URL('../src/core/account/timeline.js', import.meta.url), 'utf8')
 const storage = fs.readFileSync(new URL('../src/core/storage/storage.js', import.meta.url), 'utf8')
+const storageCloud = fs.readFileSync(new URL('../src/core/storage/cloud.js', import.meta.url), 'utf8')
 const storageWorkers = fs.readFileSync(new URL('../src/core/storage/workers.js', import.meta.url), 'utf8')
 const metric = fs.readFileSync(new URL('../src/services/metric.js', import.meta.url), 'utf8')
 
 describe('upstream integration', ()=>{
     it('reports the upstream application and stylesheet version', ()=>{
-        expect(manifest).toContain("css_version: '3.5.3'")
-        expect(manifest).toContain("app_version: '3.5.3'")
+        expect(manifest).toContain("css_version: '3.5.8'")
+        expect(manifest).toContain("app_version: '3.5.8'")
     })
 
     it('uses the public player volume API', ()=>{
@@ -41,9 +42,11 @@ describe('upstream integration', ()=>{
         expect(socket).toContain("listener.send('send',{method, data})")
         expect(accountTimeline).toContain("if(e.method == 'timeline') send(e.data)")
         expect(accountTimeline).toContain("Api.load('timeline/update'")
-        expect(storage).toContain("if(e.method == 'storage')")
-        expect(storage).toContain("Api.load('storage/update'")
-        expect(storage).toContain('json: JSON.stringify(e.data.params)')
+        expect(storage).toContain("if(e.method == 'storage' && !e.data.params.saved)") // upstream 3.5.8: profile sync skips self-saved writes
+        // upstream 3.5.8: storage sync moved from Api.load('storage/update') into Cloud (profile-aware batching)
+        expect(storage).toContain('Cloud.save(params.profile || Permit.profile.id, params)')
+        expect(storageCloud).toContain("/api/storage/' + path")
+        expect(storageCloud).toContain("json: JSON.stringify(")
         expect(storageWorkers).toContain('this.send_timers = {}')
         expect(storageWorkers).toContain('this.send_rate   = { count: 0, reset: 0 }')
         expect(metric.match(/if\(!CustomConfig\.cubTelemetryEnabled\) return/g)).toHaveLength(3)

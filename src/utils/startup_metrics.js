@@ -156,10 +156,8 @@ function snapshot(){
         critical_path: {
             cache_ms: span('Open cache database', 'Storage load reserve'),
             storage_ms: span('Storage load reserve', 'Mirrors initialization'),
-            mirrors_ms: span('Mirrors initialization', 'Plugins initialization'),
-            plugins_init_ms: span('Plugins initialization', 'Proxy initialization'),
-            proxy_ms: span('Proxy initialization', 'Account initialization'),
-            account_ms: span('Account initialization', 'Loading plugins'),
+            // upstream 3.5.8 объединил плагины/прокси/аккаунт в одну метку инициализации
+            plugins_init_ms: span('Plugins, proxy and account initialization', 'Loading plugins'),
             plugins_load_ms: span('Loading plugins', 'Show app'),
             ui_to_catalog_ms: span('UI visible', 'Catalog ready')
         },

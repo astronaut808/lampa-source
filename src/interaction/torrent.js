@@ -444,7 +444,9 @@ function list(items, params){
 		}
 
 		if(Storage.field('torrserver_tracktimecode') && serverView && serverView.timecode > 0){
-			view.time = serverView.timecode
+			let old_time = view.time
+
+			view.time = Math.round(serverView.timecode)
 
 			if(view.duration > 0){
 				view.percent = Math.min(
@@ -453,7 +455,8 @@ function list(items, params){
 			    )
 			}
 
-			Timeline.update(view)
+			// update only if the timecode differs from the local one
+			if(old_time !== view.time) Timeline.update(view)
 		}
 
         let item
@@ -497,7 +500,9 @@ function list(items, params){
 					}
 
 					if(Storage.field('torrserver_tracktimecode') && serverView && serverView.timecode > 0){
-						view.time = serverView.timecode
+						let old_time = view.time
+
+						view.time = Math.round(serverView.timecode)
 
 						if(view.duration > 0){
 							view.percent = Math.min(
@@ -506,7 +511,7 @@ function list(items, params){
 							)
 						}
 
-						Timeline.update(view)
+						if(old_time !== view.time) Timeline.update(view)
 					}
 
                     element.title    = info.episode + ' / ' +episode.name
@@ -554,7 +559,7 @@ function list(items, params){
 
         item[0].visibility = 'hidden'
 
-        views[element.id] = {view: view, duration: view.duration, server: serverView ? serverView.timecode || 0 : 0}
+        views[element.id] = {view: view, duration: view.duration, server: serverView ? serverView.timecode || 0 : 0, element: element}
 
         if(view.percent > 0) scroll_to_element = item
 
@@ -739,7 +744,7 @@ function list(items, params){
 
     if(Storage.field('torrserver_tracktimecode')){
         viewed_listener = ()=>{
-            if(!document.hidden) refreshViewed(views, hash, revision)
+            if(!document.hidden) refreshViewed(views, params, hash, revision)
         }
 
         document.addEventListener('visibilitychange', viewed_listener)
@@ -748,7 +753,8 @@ function list(items, params){
     if(scroll_to_element) Controller.collectionFocus(scroll_to_element,Modal.scroll().render())
 }
 
-function refreshViewed(views, hash, revision){
+function refreshViewed(views, params, hash, revision){
+    // гейт Astronaut: защита от гонок перезагрузки списка (hash/revision/pending)
     if(!Storage.field('torrserver_tracktimecode') || !hash || SERVER.hash !== hash || revision !== viewed_revision || viewed_pending) return
 
     viewed_pending = true
@@ -757,7 +763,9 @@ function refreshViewed(views, hash, revision){
         if(SERVER.hash !== hash || revision !== viewed_revision) return
         viewed_pending = false
         if(!Storage.field('torrserver_tracktimecode')) return
-        ;(viewed || []).forEach((sv)=>{
+        let last
+
+        ;(viewed || []).slice().sort((a, b)=>a.file_index - b.file_index).forEach((sv)=>{
             let item = views[sv.file_index]
             let time = sv.timecode || 0
 
@@ -774,12 +782,16 @@ function refreshViewed(views, hash, revision){
             if(view.duration > 0) view.percent = Math.min(100, Math.round(view.time / view.duration * 100))
 
             Timeline.update(view)
+
+            // the last played episode is the one with the highest file index among the updated ones
+            if(!last || item.element.id > last.id) last = item.element
         })
+
+        if(last) Lampa.Listener.send('torrent_file',{type:'onviewed',element:last,params})
     }, ()=>{
         if(revision === viewed_revision) viewed_pending = false
     })
 }
-
 function autostart(item){
     let tim = Date.now()
     let div = $('<div class="torrent-serial__progress"></div>')

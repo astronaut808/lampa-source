@@ -189,7 +189,7 @@ function init(){
         let point = e.originalEvent.touches[0] || e.originalEvent.changedTouches[0]
 
         touch = {
-            now: percent({clientX: Html.elem('position').width()}) * 100,
+            now: progress() * 100,
             from: percent(point) * 100,
         }
 
@@ -206,7 +206,7 @@ function init(){
 
             timeline_last.position = touch.to + '%'
 
-            Html.elem('timenow').text(Utils.secondsToTime(touch.to / 100 * (Video.video().duration || 0)))
+            if(isFinite(Video.video().duration)) Html.elem('timenow').text(Utils.secondsToTime(touch.to / 100 * (Video.video().duration || 0)))
 
             Video.video().rewind = true
 
@@ -242,8 +242,15 @@ function init(){
     Video.listener.follow('timeupdate',(e)=>{
         update('time', Utils.secondsToTime(e.current | 0, true))
         update('timenow', Utils.secondsToTime(e.current || 0))
-        update('timeend', Utils.secondsToTime(e.duration || 0) + ' - ' + Lang.translate('title_left') + ' ' + Utils.secondsToTimeHuman(e.duration - e.current || 0))
-        update('position', (e.current / e.duration * 100) + '%')
+        if(isFinite(e.duration)){
+            update('timeend', Utils.secondsToTime(e.duration || 0) + ' - ' + Lang.translate('title_left') + ' ' + Utils.secondsToTimeHuman(e.duration - e.current || 0))
+            update('position', (e.current / e.duration * 100) + '%')
+        }
+        else{
+            // прямой эфир: длительность бесконечна
+            update('timeend', Lang.translate('player_live'))
+            update('position', '100%')
+        }
     })
 
     Video.listener.follow('progress',(e)=>{
@@ -285,7 +292,7 @@ function init(){
     listener.follow('mouse_rewind',(e)=>{
         let vid = Video.video()
 
-        if(vid && vid.duration){
+        if(vid && vid.duration && isFinite(vid.duration)){
             if(!Platform.screen('mobile')) e.time.removeClass('hide').text(Utils.secondsToTime(vid.duration * e.percent)).css('left',(e.percent * 100)+'%')
 
             if(e.method == 'click'){
@@ -446,6 +453,14 @@ function addController(){
         },
         back: toPlayer
     })
+}
+
+/**
+ * Доля просмотренного по ширине полосы прогресса
+ * @returns {number} от 0 до 1
+ */
+function progress(){
+    return Math.min(1, Html.elem('position').width() / Html.elem('timeline').width()) || 0
 }
 
 /**

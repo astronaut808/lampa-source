@@ -2,7 +2,7 @@
 
 Документ описывает обязательный функциональный контракт ветки `custom/main`. Он нужен для проверки обновлений из `yumata/lampa-source` и не является списком всех отличающихся строк.
 
-Текущая база upstream: `1e8f2ce8` (Lampa 3.2.8). Собственные изменения заканчиваются коммитом `b91c9c23`.
+Текущая база upstream: `495d0fea` (Lampa 3.5.8). Собственные изменения — вся остальная история `custom/main`, влитая мерж-коммитами (последний на момент этого обновления — `6839b43c`).
 
 ## 1. Сборка и доставка
 
@@ -32,6 +32,14 @@
 | `LAMPA_VIDAA_4K_ENABLED` | `false` | Экспериментальный HLS-профиль для VIDAA/Hisense: качество до 4K, движок и панель на онлайн-HLS. Подробности — `docs/playback-diagnostics.md` |
 | `LAMPA_VIDAA_BUFFER_ENABLED` | `false` | Расширенный буфер HLS.js в профиле VIDAA; требует `LAMPA_VIDAA_4K_ENABLED` |
 | `LAMPA_VIDAA_RECOVERY_ENABLED` | `false` | Ограниченное восстановление HLS.js в профиле VIDAA; требует `LAMPA_VIDAA_4K_ENABLED` |
+| `LAMPA_CUB_FRIENDS_ENABLED` | `false` | Друзья CUB: список, рекомендации и советы друзей в уведомлениях (`src/core/account/friends.js`) |
+| `LAMPA_CUB_PRESENCE_ENABLED` | `false` | Присутствие «смотрит сейчас» в CUB (`src/core/account/watching.js`) |
+| `LAMPA_PLAYER_SUSPEND_ON_SCREENSAVER_ENABLED` | `false` | Приостановка плеера при скринсейвере |
+| `LAMPA_SEASONAL_EVENTS_ENABLED` | `false` | Сезонные события (`src/services/events.js`); дополнительно требует `LAMPA_BUILTIN_ADS_ENABLED` |
+| `LAMPA_POST_PLAYBACK_REACTIONS_ENABLED` | `false` | Реакции после досмотра карточки |
+| `LAMPA_CUB_WATCH_HISTORY_ENABLED` | `true` | `false` отключает синхронизацию истории просмотров с CUB |
+| `LAMPA_PROGRESSIVE_CARD_ENABLED` | `true` | Прогрессивная отрисовка карточки: догрузка секций после первого рендера (`src/core/api/sources/tmdb.js`) |
+| `LAMPA_FAST_STARTUP_ENABLED` | `true` | Ускоренный старт без искусственных задержек (`src/app.js`) |
 
 Флаги не должны менять авторизацию CUB, синхронизацию аккаунта, загрузку пользовательских плагинов, HLS/DASH или внешние источники воспроизведения.
 

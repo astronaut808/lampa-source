@@ -106,11 +106,14 @@ function setup({vidaa, engine = 'native', normalization = false, gst = false, de
         destroy: vi.fn(()=>engine === 'dash'), audioTracks: ()=>null, currentLevel: ()=>undefined, setupAudioTracks: ()=>null, buildLevels: ()=>null,
         create: vi.fn((src, video)=>{video.src = src})
     }
+    // upstream 3.5.8: video.js now routes raw MPEG-TS through mpegts.js; disabled here to keep vanilla load paths
+    const ts = {supported: ()=>false, match: ()=>false, probable: ()=>false, sniff: vi.fn(), create: vi.fn(), destroy: vi.fn(), isActive: ()=>false}
     const webos = {setup: vi.fn(), destroy: vi.fn(), isActive: ()=>false, audioTracks: ()=>null, handleLoaded: ()=>false}
     const Video = loadModule('../src/interaction/player/video.js', globals, {
         Template, Storage, Controller, Platform, TV, Player, Tube: tube,
         createSmoothness: loadModule('../src/utils/playback_smoothness.js', globals, {}),
-        Subscribe, Normalization, HlsStream: hls, DashStream: dash, WebOSManager: webos,
+        Subscribe, Normalization, HlsStream: hls, DashStream: dash, TsStream: ts, WebOSManager: webos,
+        Activity: {active: ()=>null}, // upstream 3.5.8 loudnessId() reads Activity.active()
         Arrays: {isArray:Array.isArray}, Utils: {isPWA:()=>false}, preferredSubtitle: ()=>null,
         Segments:{adjust:vi.fn(),update:vi.fn(),listener:Subscribe()}
     })

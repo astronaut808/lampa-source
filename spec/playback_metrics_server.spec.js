@@ -7,7 +7,8 @@ const require = createRequire(import.meta.url)
 const {
     filterPlaybackReports,
     mergePlaybackReport,
-    normalizePlayback
+    normalizePlayback,
+    normalizeStartup
 } = require(serverPath)
 
 function report(overrides){
@@ -152,5 +153,67 @@ describe('playback metrics server contract', ()=>{
         expect(filterPlaybackReports(reports, {host: '192.168.1.101:9118'})).toHaveLength(2)
         expect(filterPlaybackReports(reports, {source_hash: 'abc123'})).toHaveLength(1)
         expect(filterPlaybackReports(reports, {since: '2026-09-20T17:00:00.000Z'})).toHaveLength(1)
+    })
+})
+
+function startupReport(overrides){
+    return Object.assign({
+        schema_version: 1,
+        attempt_id: 'attempt-1',
+        captured_at: '2026-12-30T16:00:00.000Z',
+        app: {name: 'Astronaut Lampa', version: '3.5.8'},
+        device: {user_agent: 'Hisense VIDAA', language: 'ru', screen: '1920x1080', viewport: '1920x1080', pixel_ratio: 1},
+        totals: {app_ready_ms: 1000, ui_visible_ms: 1200, catalog_ready_ms: null},
+        critical_path: {cache_ms: 200, storage_ms: 100, plugins_init_ms: 50, plugins_load_ms: 60, ui_to_catalog_ms: null},
+        features: {cub_signed_in: true, cub_sync_enabled: false, plugins_use: true, plugins_store: true, configured_plugins: 2, loaded_plugins: 2, failed_plugins: 0, geo: false, mirrors: true, services: true, youtube: true, iptv_mode: false},
+        navigation: {dns_ms: 10, connect_ms: 20, response_ms: 30, dom_interactive_ms: 400, dom_content_loaded_ms: 500, load_event_ms: 600},
+        resources: {count: 5, transfer_bytes: 1000, decoded_bytes: 2000, slowest: [{name: 'app.js', type: 'script', duration_ms: 300, transfer_bytes: 900, decoded_bytes: 1800}]},
+        timeline: [{name: 'UI visible', at_ms: 1200, until_next_ms: 0}]
+    }, overrides || {})
+}
+
+describe('startup metrics server contract', ()=>{
+    it('passes a legitimate startup report through unchanged', ()=>{
+        let input = startupReport()
+        expect(normalizeStartup(input)).toEqual(input)
+    })
+
+    it('drops unknown keys instead of storing the raw payload', ()=>{
+        let input = startupReport({
+            raw_secret: 'x'.repeat(50000),
+            extra: 'ignore me',
+            app: {name: 'Astronaut Lampa', version: '3.5.8', secret_token: 'abc'},
+            device: {user_agent: 'Hisense VIDAA', language: 'ru', screen: '1920x1080', viewport: '1920x1080', pixel_ratio: 1, ip: '10.0.0.5'}
+        })
+
+        let normalized = normalizeStartup(input)
+
+        expect(normalized).not.toHaveProperty('raw_secret')
+        expect(normalized).not.toHaveProperty('extra')
+        expect(normalized.app).not.toHaveProperty('secret_token')
+        expect(normalized.device).not.toHaveProperty('ip')
+        expect(JSON.stringify(normalized).length).toBeLessThan(2000)
+        expect(Object.keys(normalized).sort()).toEqual(
+            ['app','attempt_id','captured_at','critical_path','device','features','navigation','resources','schema_version','timeline','totals'].sort()
+        )
+    })
+
+    it('rejects malformed startup reports', ()=>{
+        expect(normalizeStartup(null)).toBe(null)
+        expect(normalizeStartup({schema_version: 2, attempt_id: 'a'})).toBe(null)
+        expect(normalizeStartup({schema_version: 3})).toBe(null)
+    })
+
+    // CI smoke-kонтракт: POST '{"schema_version":1,"totals":{"ui_visible_ms":1234}}' без attempt_id должен проходить
+    // ingest (до-мержовое verbatim-поведение); attempt_id — опциональное allowlist-поле, а не обязательный gate
+    it('accepts the CI smoke payload with no attempt_id and returns an object storeStartup can take', ()=>{
+        let input = {schema_version: 1, totals: {ui_visible_ms: 1234}}
+        let normalized = normalizeStartup(input)
+
+        expect(normalized).not.toBe(null)
+        expect(normalized).toBeInstanceOf(Object)
+        expect(normalized).not.toHaveProperty('attempt_id')
+        expect(normalized.schema_version).toBe(1)
+        expect(normalized.totals.ui_visible_ms).toBe(1234)
     })
 })
