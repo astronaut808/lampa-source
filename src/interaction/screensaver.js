@@ -89,6 +89,7 @@ class Screensaver{
 
     show(type, params){
         clearTimeout(this.timer)
+        this.timer = null
 
         this.html.stop(true, true)
 
@@ -116,7 +117,13 @@ class Screensaver{
     }
 
     resetTimer(){
+        // resetTimer зовётся на каждый timeupdate (~4/с) — для обратного отсчёта простоя грубость в 5с допустима
+        // (аудит ч.2 №10). Пропуск действует, только пока таймер взведён; во время слайдшоу this.timer == null,
+        // поэтому перевод взвода после show()/stopSlideshow() происходит немедленно
+        if(this.timer && Date.now() - this.time_reset < 5000) return
+
         clearTimeout(this.timer)
+        this.timer = null
 
         this.time_reset = Date.now()
 
@@ -125,6 +132,7 @@ class Screensaver{
         let timeout = 1000 * 60 * Storage.field('screensaver_time')
 
         this.timer = setTimeout(()=>{
+            this.timer = null
             //для ведра, когда в лампе появляетя фокус срабатывает таймер
             if(Date.now() - this.time_reset <= timeout + 100) this.show()
             else this.resetTimer()
