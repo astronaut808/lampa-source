@@ -83,7 +83,7 @@ function persistStartup(){
     startupPersistQueue = startupPersistQueue.then(async ()=>{
         let temporary = STARTUP_DATA_FILE + '.tmp'
 
-        await fs.writeFile(temporary, JSON.stringify(startupHistory, null, 2) + '\n', 'utf8')
+        await fs.writeFile(temporary, JSON.stringify(startupHistory) + '\n', 'utf8')
         await fs.rename(temporary, STARTUP_DATA_FILE)
     }).catch(error=>{
         console.error('Failed to persist startup metrics:', error.message)
@@ -94,7 +94,7 @@ function persistPlayback(){
     playbackPersistQueue = playbackPersistQueue.then(async ()=>{
         let temporary = PLAYBACK_DATA_FILE + '.tmp'
 
-        await fs.writeFile(temporary, JSON.stringify(playbackHistory, null, 2) + '\n', 'utf8')
+        await fs.writeFile(temporary, JSON.stringify(playbackHistory) + '\n', 'utf8')
         await fs.rename(temporary, PLAYBACK_DATA_FILE)
     }).catch(error=>{
         console.error('Failed to persist playback metrics:', error.message)
@@ -105,7 +105,7 @@ function persistCard(){
     cardPersistQueue = cardPersistQueue.then(async ()=>{
         let temporary = CARD_DATA_FILE + '.tmp'
 
-        await fs.writeFile(temporary, JSON.stringify(cardHistory, null, 2) + '\n', 'utf8')
+        await fs.writeFile(temporary, JSON.stringify(cardHistory) + '\n', 'utf8')
         await fs.rename(temporary, CARD_DATA_FILE)
     }).catch(error=>{
         console.error('Failed to persist card metrics:', error.message)
@@ -116,7 +116,7 @@ function persistNetwork(){
     networkPersistQueue = networkPersistQueue.then(async ()=>{
         let temporary = NETWORK_DATA_FILE + '.tmp'
 
-        await fs.writeFile(temporary, JSON.stringify(networkHistory, null, 2) + '\n', 'utf8')
+        await fs.writeFile(temporary, JSON.stringify(networkHistory) + '\n', 'utf8')
         await fs.rename(temporary, NETWORK_DATA_FILE)
     }).catch(error=>{
         console.error('Failed to persist network metrics:', error.message)
@@ -127,7 +127,7 @@ function persistSynthetic(){
     syntheticPersistQueue = syntheticPersistQueue.then(async ()=>{
         let temporary = SYNTHETIC_DATA_FILE + '.tmp'
 
-        await fs.writeFile(temporary, JSON.stringify(syntheticHistory, null, 2) + '\n', 'utf8')
+        await fs.writeFile(temporary, JSON.stringify(syntheticHistory) + '\n', 'utf8')
         await fs.rename(temporary, SYNTHETIC_DATA_FILE)
     }).catch(error=>{
         console.error('Failed to persist synthetic metrics:', error.message)
@@ -627,6 +627,112 @@ function normalizeNetworkBatch(report){
     })
 }
 
+function normalizeStartup(report){
+    if(
+        !report ||
+        typeof report !== 'object' ||
+        report.schema_version !== 1 ||
+        typeof report.attempt_id !== 'string' ||
+        !report.attempt_id
+    ){
+        return null
+    }
+
+    let app = report.app && typeof report.app === 'object' ? report.app : {}
+    let device = report.device && typeof report.device === 'object' ? report.device : {}
+    let totals = report.totals && typeof report.totals === 'object' ? report.totals : {}
+    let critical = report.critical_path && typeof report.critical_path === 'object' ? report.critical_path : {}
+    let features = report.features && typeof report.features === 'object' ? report.features : {}
+    let navigation = report.navigation && typeof report.navigation === 'object' ? report.navigation : {}
+    let resources = report.resources && typeof report.resources === 'object' ? report.resources : {}
+    let timeline = Array.isArray(report.timeline) ? report.timeline : []
+
+    // span() отдаёт null когда метка не проставлена — в отличие от normalizeNumbers null сохраняем, в 0 не схлопываем
+    let span = value=>{
+        if(value === null || value === undefined) return null
+
+        value = Number(value)
+
+        return Number.isFinite(value) ? Math.max(0, Math.min(24 * 60 * 60 * 1000, value)) : null
+    }
+
+    return {
+        schema_version: 1,
+        captured_at: text(report.captured_at, 40),
+        attempt_id: text(report.attempt_id, 80),
+        app: {
+            name: text(app.name, 40),
+            version: text(app.version, 30)
+        },
+        device: {
+            user_agent: text(device.user_agent, 300),
+            language: text(device.language, 20),
+            screen: text(device.screen, 20),
+            viewport: text(device.viewport, 20),
+            pixel_ratio: number(device.pixel_ratio, 10)
+        },
+        totals: {
+            app_ready_ms: span(totals.app_ready_ms),
+            ui_visible_ms: span(totals.ui_visible_ms),
+            catalog_ready_ms: span(totals.catalog_ready_ms)
+        },
+        critical_path: {
+            cache_ms: span(critical.cache_ms),
+            storage_ms: span(critical.storage_ms),
+            plugins_init_ms: span(critical.plugins_init_ms),
+            plugins_load_ms: span(critical.plugins_load_ms),
+            ui_to_catalog_ms: span(critical.ui_to_catalog_ms)
+        },
+        features: {
+            cub_signed_in: Boolean(features.cub_signed_in),
+            cub_sync_enabled: Boolean(features.cub_sync_enabled),
+            plugins_use: Boolean(features.plugins_use),
+            plugins_store: Boolean(features.plugins_store),
+            configured_plugins: number(features.configured_plugins, 10000),
+            loaded_plugins: number(features.loaded_plugins, 10000),
+            failed_plugins: number(features.failed_plugins, 10000),
+            geo: Boolean(features.geo),
+            mirrors: Boolean(features.mirrors),
+            services: Boolean(features.services),
+            youtube: Boolean(features.youtube),
+            iptv_mode: Boolean(features.iptv_mode)
+        },
+        navigation: Object.keys(navigation).length ? normalizeNumbers(navigation, [
+            'dns_ms',
+            'connect_ms',
+            'response_ms',
+            'dom_interactive_ms',
+            'dom_content_loaded_ms',
+            'load_event_ms'
+        ]) : {},
+        resources: {
+            count: number(resources.count, 100000),
+            transfer_bytes: number(resources.transfer_bytes),
+            decoded_bytes: number(resources.decoded_bytes),
+            slowest: (Array.isArray(resources.slowest) ? resources.slowest : []).slice(0, 15).map(item=>{
+                if(!item || typeof item !== 'object') return null
+
+                return {
+                    name: text(item.name, 200),
+                    type: text(item.type, 30),
+                    duration_ms: number(item.duration_ms),
+                    transfer_bytes: number(item.transfer_bytes),
+                    decoded_bytes: number(item.decoded_bytes)
+                }
+            }).filter(Boolean)
+        },
+        timeline: timeline.slice(0, 100).map(item=>{
+            if(!item || typeof item !== 'object') return null
+
+            return {
+                name: text(item.name, 60),
+                at_ms: number(item.at_ms),
+                until_next_ms: number(item.until_next_ms)
+            }
+        }).filter(Boolean)
+    }
+}
+
 function storeStartup(report){
     let now = new Date().toISOString()
     let index = report.attempt_id ? startupHistory.findIndex(item=>item.attempt_id === report.attempt_id) : -1
@@ -867,7 +973,7 @@ function createServer(){
             return collect(
                 request,
                 response,
-                report=>report && typeof report === 'object' && report.schema_version === 1 ? report : null,
+                normalizeStartup,
                 storeStartup
             )
         }
@@ -987,6 +1093,7 @@ module.exports = {
     normalizePlayback,
     normalizeCard,
     normalizeNetworkBatch,
+    normalizeStartup,
     networkSummary,
     summarizePlaybackReports,
     playbackSummary,

@@ -768,10 +768,6 @@ function showApp(){
 
     LoadingProgress.status('Show app')
 
-    if(window.show_app) return
-
-    LoadingProgress.status('Show app')
-
     LoadingProgress.step(5)
 
     let reveal = ()=>{
