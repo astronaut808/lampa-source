@@ -10,6 +10,9 @@ let Cache = new DB('cache',[
     'timetable',
     'cards',
     'storage'
-],7)
+],7,[
+    // shortcut: в 'other' безгранично растёт только request-кеш — чистим его; другой писатель появится — добавим правило
+    {store: 'other', prefix: 'request_', days: 30}
+])
 
 export default Cache

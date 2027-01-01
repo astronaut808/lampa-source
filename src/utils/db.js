@@ -1,7 +1,7 @@
 import Subscribe from '../utils/subscribe'
 
 export default class IndexedDB {
-    constructor(database_name, tables = [], version = 3) {
+    constructor(database_name, tables = [], version = 3, prune = []) {
         this.listener = Subscribe()
 
         this.database_name = 'lampa_' + database_name
@@ -9,6 +9,10 @@ export default class IndexedDB {
         this.tables = tables
 
         this.version = version
+
+        // правила чистки устаревшего кеша: [{store, prefix, days}] — пустой массив = ничего не чистим
+        this.prune = prune
+        this.pruned = false
 
         this.db = null
         this.logs = true
@@ -42,6 +46,9 @@ export default class IndexedDB {
                 this.db = event.target.result
 
                 resolve()
+
+                // чистка кеша не задерживает открытие — fire-and-forget
+                this.pruneTables()
             }
 
             request.onupgradeneeded = (event) => {
@@ -56,6 +63,67 @@ export default class IndexedDB {
                         db.createObjectStore(name, { keyPath: 'key' })
                     }
                 })
+            }
+        })
+    }
+
+    /**
+     * Одна чистка устаревшего кеша на запуск, по правилам конструктора
+     */
+    pruneTables() {
+        if(this.pruned || !this.db) return
+
+        this.pruned = true
+
+        this.prune.reduce((chain, rule)=>chain.then(()=>this.pruneStore(rule)), Promise.resolve())
+    }
+
+    /**
+     * Проход курсором по таблице: удалить записи rule.prefix старше rule.days.
+     * Записи без time не трогаем (консервативно), ошибки логируем и идём дальше.
+     * @param {{store:string, prefix:string, days:number}} rule
+     * @returns {Promise<void>}
+     */
+    pruneStore(rule) {
+        return new Promise((resolve)=>{
+            try{
+                const transaction = this.db.transaction([rule.store], 'readwrite')
+                const objectStore = transaction.objectStore(rule.store)
+                const limit       = Date.now() - (rule.days || 30) * 864e5
+                let   removed     = 0
+
+                const cursorRequest = objectStore.openCursor()
+
+                cursorRequest.onerror = () => {
+                    this.log(cursorRequest.error || 'An error occurred while pruning', rule.store)
+
+                    resolve()
+                }
+
+                cursorRequest.onsuccess = (event) => {
+                    const cursor = event.target.result
+
+                    if(!cursor){
+                        this.log('prune ' + rule.store + ' removed: ' + removed, rule.store)
+
+                        return resolve()
+                    }
+
+                    const record = cursor.value
+
+                    if(record && record.time < limit && String(cursor.key).indexOf(rule.prefix) === 0){
+                        objectStore.delete(cursor.key)
+
+                        removed++
+                    }
+
+                    cursor.continue()
+                }
+            }
+            catch(e){
+                this.log(e, rule.store)
+
+                resolve()
             }
         })
     }
