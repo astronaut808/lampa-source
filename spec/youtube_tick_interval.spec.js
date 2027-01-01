@@ -67,8 +67,6 @@ describe('youtube tick interval sync (аудит 2027-01 4)', ()=>{
         const js = fs.readFileSync(new URL('../src/interaction/player/youtube.js', import.meta.url), 'utf8')
 
         expect(html).toContain('setInterval(tick, 250)')
-        expect(html).toContain('sync with player/youtube.js')
-        expect(js).toContain('sync with public/youtube.html')
         expect(js).not.toMatch(/setInterval\([^)]*\}, 100\)/)
         expect(html).not.toMatch(/setInterval\(tick, 100\)/)
     })

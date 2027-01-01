@@ -87,4 +87,27 @@ describe('youtube bridge wait cap (аудит 2027-01 3.2a)', ()=>{
         expect(posts).toEqual([{bridgeId: s.bridgeId, type: 'init', data: {volume: 100}}])
         expect(s.calls.removeClass).not.toContain('hide')
     })
+
+    it('hides the wait-cap overlay when a late-but-successful statePlaying arrives', ()=>{
+        const s = setup()
+
+        // доводим до таймаута: оверлей показан (removeClass('hide')), плеер помечен 'ended'
+        let waits = 0
+        for(;;){
+            const i = s.timeouts.findIndex(t => t.ms === 50)
+            if(i < 0) break
+            if(++waits > 400) throw new Error('waitFrame никогда не останавливается')
+            s.timeouts.splice(i, 1)[0].fn()
+        }
+        expect(s.calls.removeClass).toContain('hide')
+
+        // мост ожил поздно — playing приходит уже после таймаута
+        const addedBefore = s.calls.addClass.length
+        const removedBefore = s.calls.removeClass.length
+        s.messages[0]({data: {bridgeId: s.bridgeId, type: 'stateChange', data: {state: 1}}})
+
+        // оверлей снова скрыт, флаг 'ended' снят
+        expect(s.calls.addClass.slice(addedBefore)).toContain('hide')
+        expect(s.calls.removeClass.slice(removedBefore)).toContain('ended')
+    })
 })

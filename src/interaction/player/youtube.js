@@ -142,6 +142,8 @@ function YouTube(call_video){
             }
 
             if(state === 1){
+                // ревью волны 1:wait-cap оверлей мог остаться поверх поздно загрузившегося моста
+                object.find('.player-video__youtube-noplayed').addClass('hide');
                 listener.send('playing')
 
                 clearTimeout(timetapplay)
