@@ -118,16 +118,19 @@ class Screensaver{
 
     resetTimer(){
         // resetTimer зовётся на каждый timeupdate (~4/с) — для обратного отсчёта простоя грубость в 5с допустима
-        // (аудит ч.2 №10). Пропуск действует, только пока таймер взведён; во время слайдшоу this.timer == null,
+        // (аудит ч.2 №10). Троттлинг действует, только пока показ вообще возможен: выключение или показ
+        // обязаны снять взведённый таймер немедленно. Во время слайдшоу this.timer == null,
         // поэтому перевод взвода после show()/stopSlideshow() происходит немедленно
-        if(this.timer && Date.now() - this.time_reset < 5000) return
+        const eligible = Storage.field('screensaver') && this.enabled && !this.worked
+
+        if(eligible && this.timer && Date.now() - this.time_reset < 5000) return
 
         clearTimeout(this.timer)
         this.timer = null
 
         this.time_reset = Date.now()
 
-        if(!Storage.field('screensaver') || !this.enabled || this.worked) return
+        if(!eligible) return
 
         let timeout = 1000 * 60 * Storage.field('screensaver_time')
 
