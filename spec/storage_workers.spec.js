@@ -1,6 +1,6 @@
 import {expect, test, vi, beforeEach, afterEach} from 'vitest'
 
-let h = vi.hoisted(()=>({store: {}, follow: {}, socket: {}, sent: [], answer: null, list: null, permit: {}, account: {}}))
+let h = vi.hoisted(()=>({store: {}, follow: {}, socket: {}, sent: [], answer: null, list: null, permit: {}, account: {}, bus: {}}))
 
 vi.mock('../src/core/storage/storage', ()=>{
     let get = (name, empty)=>JSON.parse(h.store[name] || empty || '""')
@@ -70,11 +70,12 @@ let added = ()=>h.sent.filter(a=>!a.remove).map(a=>a.value)
 beforeEach(()=>{
     vi.useFakeTimers()
 
-    global.Lampa = {Listener: {send: ()=>{}}}
+    global.Lampa = {Listener: {send: ()=>{}, follow: (name, fn)=>{ h.bus[name] = fn }}}
 
     h.store  = {}
     h.sent   = []
     h.follow = {}
+    h.bus    = {}
     h.answer = null
 
     login(1)
@@ -290,4 +291,26 @@ test('пустое значение не роняет отправку и не �
     expect(()=>vi.advanceTimersByTime(2000)).not.toThrow()
     expect(h.sent.map(a=>a.id)).toEqual(['b'])
     expect(()=>worker.remove(undefined)).not.toThrow()
+})
+
+// 3.5: cloud-очередь выбросила изменения поля — попросили полный список, worker его досылает
+test('resync после переполнения очереди: весь список уходит на сервер заново', ()=>{
+    start([])
+    h.answer([])
+
+    ;['1', '2', '3'].forEach(mark)
+    vi.advanceTimersByTime(3000)
+    expect(added()).toEqual(['1', '2', '3'])
+
+    h.sent = []
+
+    // чужой профиль — игнор
+    h.bus.worker_storage({type: 'resync', name: 'view', profile: 2})
+    vi.advanceTimersByTime(3000)
+    expect(h.sent).toEqual([])
+
+    h.bus.worker_storage({type: 'resync', name: 'view', profile: 1})
+    vi.advanceTimersByTime(5000)
+
+    expect(added()).toEqual(['1', '2', '3'])
 })

@@ -144,6 +144,15 @@ class WorkerArray{
             }
         })
 
+        // cloud-очередь переполнялась и выбросила изменения этого поля — отправляем весь текущий список заново
+        Lampa.Listener.follow('worker_storage',(e)=>{
+            if(e.type == 'resync' && e.name == this.field && e.profile == this.owner && this.ready() && Account.Permit.sync && Account.hasPremium()){
+                this.data = Arrays.clone(this.empty)
+
+                this.save(Storage.cache(this.field, this.limit, Arrays.clone(this.empty)))
+            }
+        })
+
         this.update()
     }
 

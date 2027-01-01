@@ -1,6 +1,6 @@
 import {expect, test, vi, beforeEach, afterEach} from 'vitest'
 
-let h = vi.hoisted(()=>({permit: {}, calls: [], reply: null}))
+let h = vi.hoisted(()=>({permit: {}, calls: [], reply: null, events: []}))
 
 vi.mock('../src/core/account/permit', ()=>({default: h.permit}))
 vi.mock('../src/core/manifest', ()=>({default: {cub_domain: 'cub'}}))
@@ -46,6 +46,9 @@ beforeEach(async ()=>{
     h.reply = modern
     got     = {}
     errors  = []
+    h.events = []
+
+    global.Lampa = {Listener: {send: (name, data)=>h.events.push({name, data}), follow: ()=>{}}}
 
     Cloud = (await import('../src/core/storage/cloud')).default
 })
@@ -188,4 +191,22 @@ test('отказ сервера: повтора нет, вызвавший уз�
 
     expect(fail).toHaveBeenCalledTimes(1)
     expect(h.calls.length).toBe(1)
+})
+
+// 3.5: переполнение очереди — старые изменения выбрасываются, поле просит полный пересинк
+test('переполнение очереди: после успешной отправки поле уходит целиком, потерянным хвостом не ограничиваемся', ()=>{
+    h.reply = (call, success, error)=>error({status: 0}) // сети нет
+
+    for(let i = 0; i < 600; i++) mark('x' + i)
+
+    wait(1000)
+    expect(h.events).toEqual([]) // попытки флеша падали — пересинка не было
+
+    h.reply = modern
+    h.calls = []
+
+    Cloud.flush()
+    wait(1000)
+
+    expect(h.events.some(a=>a.name == 'worker_storage' && a.data.type == 'resync' && a.data.name == 'v' && a.data.profile == 1)).toBe(true)
 })

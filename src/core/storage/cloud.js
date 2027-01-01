@@ -19,6 +19,7 @@ let QUEUE     = 500          // больше не копим
 
 let network = new Reguest()
 let single  = false  // сервер не знает запросов пачкой
+let dirty   = {}     // profile|имя поля -> аккаунт: при переполнении очереди изменения поля выброшены, надо дослать список целиком
 
 let loads   = []
 let saves   = []
@@ -134,7 +135,11 @@ function save(profile, params, done, fail){
 
     saves.push({profile, data, done, fail, key: keyOf(data), account: account()})
 
-    if(saves.length > QUEUE) saves.shift()
+    if(saves.length > QUEUE){
+        let lost = saves.shift()
+
+        if(lost) dirty[lost.profile + '|' + lost.data.name] = lost.account
+    }
 
     if(!sending) schedule(WAIT_SAVE)
 }
@@ -198,6 +203,9 @@ function flush(){
             else item.fail && item.fail()
         })
 
+        // достучались до сервера — потерянные при переполнении поля уходят целиком
+        if(result && result.secuses) resync(part[0].profile)
+
         finish(single ? PAUSE : WAIT_SAVE)
     }, (e)=>{
         let status = e && e.status
@@ -220,6 +228,23 @@ function flush(){
         finish(again ? RETRY : PAUSE)
     }, {
         json: JSON.stringify(single ? part[0].data : part.map(item=>item.data))
+    })
+}
+
+// кто-то потерял изменения в очереди — просим владельца поля (workers.js) дослать текущий список.
+// Без clean: чужие значения с других устройств затирать нельзя, сходим объединением.
+function resync(profile){
+    Object.keys(dirty).forEach(key=>{
+        let sep    = key.indexOf('|')
+        let field  = key.slice(sep + 1)
+
+        // аккаунт сменился — чужое не просим
+        if(dirty[key] !== account()) delete dirty[key]
+        else if(key.slice(0, sep) == profile + ''){
+            delete dirty[key]
+
+            Lampa.Listener.send('worker_storage', {type: 'resync', name: field, profile})
+        }
     })
 }
 
