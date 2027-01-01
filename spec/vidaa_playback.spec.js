@@ -482,6 +482,16 @@ describe('vanilla recovery quota',()=>{
 })
 
 describe('vanilla program reuse',()=>{
+    it('saves the manual panel pick instead of the ABR-active level',()=>{
+        const {hls,stream}=setup({enabled:false})
+        hls.emit('parsed')
+        expect(stream.currentLevel()).toBe(-1)
+        const built=stream.buildLevels()
+        expect(stream.currentLevel()).toBe(-1)
+        built.levels[1].enabled=true
+        expect(hls.manualLevel).toBe(1)
+        expect(stream.currentLevel()).toBe(1)
+    })
     it('rebuilds levels on repeated level switches without redefining panel setters',()=>{
         const {hls,stream,callbacks}=setup({enabled:false})
         expect(()=>hls.emit('switch',{level:0})).not.toThrow()

@@ -469,7 +469,8 @@ function buildLevels(savedLevel){
 
 function currentLevel(){
     if(profile && _hls) return profile.manual ?? -1
-    return _hls ? _hls.currentLevel : undefined
+    // manualLevel only: currentLevel is the ABR-active level and would pin it on the next source restore
+    return _hls ? _hls.manualLevel : undefined
 }
 
 function isActive(){
