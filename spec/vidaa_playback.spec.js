@@ -474,6 +474,17 @@ describe('vanilla recovery quota',()=>{
     })
 })
 
+describe('vanilla program reuse',()=>{
+    it('rebuilds levels on repeated level switches without redefining panel setters',()=>{
+        const {hls,stream,callbacks}=setup({enabled:false})
+        expect(()=>hls.emit('switch',{level:0})).not.toThrow()
+        expect(()=>hls.emit('switch',{level:2})).not.toThrow()
+        expect(()=>stream.buildLevels()).not.toThrow()
+        expect(callbacks.levels).toHaveBeenCalledTimes(2)
+        expect(callbacks.levels.mock.calls[1][0]).toBe(hls.levels)
+    })
+})
+
 describe('native parser quality',()=>{
     it('skips the duplicate manifest parse when playdata already lists qualities',()=>{
         const {hls,choice,callbacks}=setup({enabled:false,data:{hls_type:'native',quality:{'1080p':url+'?q=1080','720p':url+'?q=720'}}})

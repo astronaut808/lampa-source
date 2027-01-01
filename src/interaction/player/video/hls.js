@@ -420,17 +420,20 @@ function buildLevels(savedLevel){
             level.selected = true
         }
 
-        Object.defineProperty(level, "enabled", {
-            set: (v)=>{
-                if(v){
-                    if(profile) profile.manual = i
-                    _hls.currentLevel = i
-                    _hls.levels.map(e=>e.selected = false)
-                    level.selected = true
-                }
-            },
-            get: ()=>{}
-        })
+        // LEVEL_SWITCHED makes buildLevels re-run on the same level objects; a bare defineProperty would throw
+        if(!Object.getOwnPropertyDescriptor(level, 'enabled')){
+            Object.defineProperty(level, "enabled", {
+                set: (v)=>{
+                    if(v){
+                        if(profile) profile.manual = i
+                        _hls.currentLevel = i
+                        _hls.levels.map(e=>e.selected = false)
+                        level.selected = true
+                    }
+                },
+                get: ()=>{}
+            })
+        }
     })
 
     if(typeof savedLevel !== 'undefined' && _hls.levels[savedLevel]){
