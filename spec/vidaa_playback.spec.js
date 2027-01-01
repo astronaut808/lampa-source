@@ -516,4 +516,12 @@ describe('native parser quality',()=>{
         expect(hls.loadSource).toHaveBeenCalledWith(url)
         expect(callbacks.load).not.toHaveBeenCalled()
     })
+    it('parses anyway for an empty quality map — the panel needs the manifest list',()=>{
+        for(const quality of [{},[]]){
+            const {hls,choice,callbacks}=setup({enabled:false,data:{hls_type:'native',quality}})
+            expect(choice.use_program).toBe(false)
+            expect(hls.loadSource).toHaveBeenCalledWith(url)
+            expect(callbacks.load).not.toHaveBeenCalled()
+        }
+    })
 })
