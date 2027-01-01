@@ -288,7 +288,7 @@ function setTracks(tr){
 
     tracks = tr
 
-    Html.elem('tracks').toggleClass('hide', false)
+    Html.elem('tracks').toggleClass('hide', !tracks.length)
 }
 
 /**
