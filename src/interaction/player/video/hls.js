@@ -106,7 +106,7 @@ function update(seconds){
     Cue.draw(active ? (active.text || '') : '')
 }
 
-// this hls.js build (v1.5+) reads only manifestLoadPolicy; legacy manifestLoading* keys are dead Defaults entries
+// this hls.js build (1.4.7) reads only manifestLoadPolicy; legacy manifestLoading* keys are dead Defaults entries
 function manifestPolicy(timeout, retry){
     return {default: {
         maxTimeToFirstByteMs: timeout, maxLoadTimeMs: timeout,
@@ -175,11 +175,17 @@ function createProgram(src, videoEl, playdata, callbacks, options){
 
         if(!current()) return
         if(monitor && data.fatal){
-            if(data.type === Hls.ErrorTypes.NETWORK_ERROR){
-                const manifest = data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR || data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT
-                if(monitor.recover(manifest ? 'manifest' : 'network')) return
+            // only manifest load/timeout are worth the mirror retry; parse/codecs fatals reload a broken
+            // playlist or reattach a doomed decoder — leave them to their own handling below, just tear down
+            const hopeless = typeof data.details === 'string' && data.details.indexOf('manifest') === 0 &&
+                data.details !== Hls.ErrorDetails.MANIFEST_LOAD_ERROR && data.details !== Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT
+            if(!hopeless){
+                if(data.type === Hls.ErrorTypes.NETWORK_ERROR){
+                    const manifest = data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR || data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT
+                    if(monitor.recover(manifest ? 'manifest' : 'network')) return
+                }
+                if(data.type === Hls.ErrorTypes.MEDIA_ERROR && monitor.recover('media')) return
             }
-            if(data.type === Hls.ErrorTypes.MEDIA_ERROR && data.details !== Hls.ErrorDetails.MANIFEST_PARSING_ERROR && monitor.recover('media')) return
             monitor.destroy()
         }
         if(!monitor && data.fatal){

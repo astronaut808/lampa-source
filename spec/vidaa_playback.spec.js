@@ -201,6 +201,25 @@ describe('VIDAA HLS profile',()=>{
 })
 
 describe('bounded recovery',()=>{
+    it('leaves a fatal playlist-parse error to the delimiter fallback, not to a monitor retry',()=>{
+        const {hls,callbacks}=setup({recovery:true})
+        hls.emit('error',{type:'network',details:'manifestParsingError',fatal:true,reason:'no EXTM3U delimiter'})
+        vi.advanceTimersByTime(1)
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        expect(hls.loadSource).toHaveBeenCalledOnce()
+        expect(callbacks.diagnostic).not.toHaveBeenCalledWith({kind:'recovery',reason:'network'})
+        expect(callbacks.load).toHaveBeenCalledWith(url)
+        expect(callbacks.error).not.toHaveBeenCalled()
+    })
+    it('fails a fatal incompatible-codecs error straight through, without a decoder reattach',()=>{
+        const {hls,callbacks}=setup({recovery:true})
+        hls.emit('error',{type:'media',details:'manifestIncompatibleCodecsError',fatal:true})
+        vi.advanceTimersByTime(1)
+        expect(callbacks.reattach).not.toHaveBeenCalled()
+        expect(hls.stopLoad).not.toHaveBeenCalled()
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        expect(callbacks.error).toHaveBeenCalledWith('details [manifestIncompatibleCodecsError] fatal [true]',true)
+    })
     it('retries the manifest once, even before first playback',()=>{
         const {hls,video,callbacks}=setup({recovery:true})
         video.currentTime=0
