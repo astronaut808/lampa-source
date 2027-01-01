@@ -16,7 +16,7 @@ function setup({enabled=true,ua='Hisense VIDAA',mode='priority',buffer=true,reco
         static Events={ERROR:'error',MANIFEST_PARSED:'parsed',MANIFEST_LOADED:'loaded',MEDIA_ATTACHED:'attached',FRAG_LOADED:'fragment',
             LEVEL_SWITCHED:'switch',SUBTITLE_TRACKS_UPDATED:'tracks',CUES_PARSED:'cues'}
         static ErrorTypes={NETWORK_ERROR:'network',MEDIA_ERROR:'media'}
-        static ErrorDetails={MANIFEST_LOAD_ERROR:'manifest',MANIFEST_LOAD_TIMEOUT:'timeout',MANIFEST_PARSING_ERROR:'parse'}
+        static ErrorDetails={MANIFEST_LOAD_ERROR:'manifestLoadError',MANIFEST_LOAD_TIMEOUT:'manifestLoadTimeOut',MANIFEST_PARSING_ERROR:'manifestParsingError',MANIFEST_INCOMPATIBLE_CODECS_ERROR:'manifestIncompatibleCodecsError'}
         static isSupported=()=>true
         constructor(config){
             instance=this
@@ -205,7 +205,7 @@ describe('bounded recovery',()=>{
         const {hls,video,callbacks}=setup({recovery:true})
         video.currentTime=0
         video.paused=true
-        const failure={type:'network',details:'manifest',fatal:true}
+        const failure={type:'network',details:'manifestLoadError',fatal:true}
         hls.emit('error',failure)
         vi.advanceTimersByTime(1)
         expect(hls.loadSource).toHaveBeenCalledTimes(2)
@@ -251,7 +251,7 @@ describe('bounded recovery',()=>{
     })
     it('does not swallow a fatal failure when a retry becomes impossible',()=>{
         const {hls,document,callbacks}=setup({recovery:true})
-        hls.emit('error',{type:'network',details:'manifest',fatal:true})
+        hls.emit('error',{type:'network',details:'manifestLoadError',fatal:true})
         document.hidden=true
         vi.advanceTimersByTime(16000)
         expect(callbacks.error).toHaveBeenCalledOnce()
@@ -325,7 +325,7 @@ describe('bounded recovery',()=>{
     })
     it.each([0,1])('does not autoplay after pause during manifest retry at %d ms',delay=>{
         const {hls,stream,callbacks}=setup({recovery:true})
-        hls.emit('error',{type:'network',details:'manifest',fatal:true})
+        hls.emit('error',{type:'network',details:'manifestLoadError',fatal:true})
         if(delay) vi.advanceTimersByTime(delay)
         stream.pauseRecovery()
         vi.advanceTimersByTime(1)
@@ -446,14 +446,21 @@ describe('vanilla recovery quota',()=>{
     })
     it('leaves manifest load failures to the internal retry and parse errors to their special case',()=>{
         const {hls,callbacks}=setup({enabled:false})
-        hls.emit('error',{type:'network',details:'manifest',fatal:true})
-        hls.emit('error',{type:'network',details:'timeout',fatal:true})
+        hls.emit('error',{type:'network',details:'manifestLoadError',fatal:true})
+        hls.emit('error',{type:'network',details:'manifestLoadTimeOut',fatal:true})
         expect(hls.startLoad).not.toHaveBeenCalled()
         expect(callbacks.error).toHaveBeenCalledTimes(2)
-        hls.emit('error',{type:'media',details:'parse',fatal:true})
+        hls.emit('error',{type:'network',details:'manifestParsingError',fatal:true})
         expect(hls.recoverMediaError).not.toHaveBeenCalled()
-        hls.emit('error',{type:'media',details:'parse',fatal:true,reason:'no EXTM3U delimiter'})
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        hls.emit('error',{type:'network',details:'manifestParsingError',fatal:true,reason:'no EXTM3U delimiter'})
         expect(callbacks.load).toHaveBeenCalledWith(url)
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        hls.emit('error',{type:'media',details:'manifestIncompatibleCodecsError',fatal:true})
+        expect(hls.recoverMediaError).not.toHaveBeenCalled()
+        expect(callbacks.error).toHaveBeenCalledTimes(4)
+        hls.emit('error',{type:'media',details:'fragDecodeError',fatal:true})
+        expect(hls.recoverMediaError).toHaveBeenCalledOnce()
     })
     it('ignores non-fatal errors and stale sources',()=>{
         const {hls,callbacks}=setup({enabled:false})

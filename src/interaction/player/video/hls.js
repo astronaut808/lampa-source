@@ -175,9 +175,11 @@ function createProgram(src, videoEl, playdata, callbacks, options){
             monitor.destroy()
         }
         if(!monitor && data.fatal){
-            // hls.js gives up on fatal without a try; manifest loads already retry via config (manifestLoadingMaxRetry)
-            const kind = data.type === Hls.ErrorTypes.MEDIA_ERROR && data.details !== Hls.ErrorDetails.MANIFEST_PARSING_ERROR ? 'media'
-                : data.type === Hls.ErrorTypes.NETWORK_ERROR && data.details !== Hls.ErrorDetails.MANIFEST_LOAD_ERROR && data.details !== Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT ? 'network' : ''
+            // hls.js gives up on fatal without a try; every manifest-* failure (load, timeout, parse, codecs)
+            // has its own retry/fallback below — startLoad/recoverMediaError cannot fix a broken playlist
+            const manifest = typeof data.details === 'string' && data.details.indexOf('manifest') === 0
+            const kind = manifest ? '' : data.type === Hls.ErrorTypes.MEDIA_ERROR ? 'media'
+                : data.type === Hls.ErrorTypes.NETWORK_ERROR ? 'network' : ''
             if(kind && !recovered[kind]){
                 recovered[kind] = true
                 console.log('Player','hls recovery', kind)
