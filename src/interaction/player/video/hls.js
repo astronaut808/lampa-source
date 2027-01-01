@@ -317,6 +317,13 @@ function createProgram(src, videoEl, playdata, callbacks, options){
 }
 
 function createParser(src, playdata, callbacks, options){
+    // playdata.quality already drives the panel (Option.setLevels ignores parsed levels while qualities are set)
+    // and a non-fixed parser would end up loading this same src — skip it to avoid the second manifest download
+    if(playdata.quality && (!options || options.mode !== 'fixed')){
+        console.log('Player','hls parse skipped, qualities provided')
+        callbacks.load(src)
+        return
+    }
     let timeout = playdata.hls_manifest_timeout || 10000
     let send_load_ready = false
 

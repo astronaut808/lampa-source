@@ -473,3 +473,18 @@ describe('vanilla recovery quota',()=>{
         expect(callbacks.error).not.toHaveBeenCalled()
     })
 })
+
+describe('native parser quality',()=>{
+    it('skips the duplicate manifest parse when playdata already lists qualities',()=>{
+        const {hls,choice,callbacks}=setup({enabled:false,data:{hls_type:'native',quality:{'1080p':url+'?q=1080','720p':url+'?q=720'}}})
+        expect(choice.use_program).toBe(false)
+        expect(hls).toBeUndefined()
+        expect(callbacks.load).toHaveBeenCalledWith(url)
+        expect(callbacks.levels).not.toHaveBeenCalled()
+    })
+    it('still parses with a fixed profile so it can pin the start level url',()=>{
+        const {hls,callbacks}=setup({engine:'native',mode:'fixed',data:{quality:{'1080p':url+'?q=1080','720p':url+'?q=720'}}})
+        expect(hls.loadSource).toHaveBeenCalledWith(url)
+        expect(callbacks.load).not.toHaveBeenCalled()
+    })
+})
