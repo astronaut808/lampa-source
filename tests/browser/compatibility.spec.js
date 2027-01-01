@@ -9,9 +9,11 @@ const forbidden = /\/api\/metric\/|\/api\/kinopoisk\/list|\/api\/extensions\/ins
 
 async function boot(page, {vidaa = false, telemetry = false, achievements = false, presence = false, socket = false, detailsStatus = 200, optionalDelay = 0, detailsDelay = 0, contentFiltering, trailersEnabled, includeTrailer = false, adultFlags = {}} = {}){
     const requests = [], errors = [], frames = []
+    let socketRoute
     page.on('request', request=>requests.push(request.url()))
     page.on('pageerror', error=>errors.push(error.message))
     if(socket) await page.routeWebSocket('**/socket.fixture.invalid/**', route=>{
+        socketRoute = route
         route.onMessage(raw=>{if(raw !== 'ping') frames.push(JSON.parse(String(raw)))})
     })
     await page.addInitScript(({socket})=>{
@@ -64,7 +66,10 @@ async function boot(page, {vidaa = false, telemetry = false, achievements = fals
     await page.goto('/?component=main&source=tmdb&page=1')
     await expect(page.locator('.welcome')).toHaveCount(0)
     await expect(page.locator('.card__title').filter({hasText:'Smoke movie'}).first()).toBeVisible()
-    return {requests,errors,frames}
+    return {requests,errors,frames,sendFrame:msg=>{
+        if(!socketRoute) throw new Error('websocket route not captured')
+        socketRoute.send(JSON.stringify(msg))
+    }}
 }
 
 for(const presence of [false,true]){
@@ -376,4 +381,48 @@ test('VIDAA HLS diagnostics show measured rates and remember the next engine wit
     await expect(panel).toBeHidden()
     expect(s.requests.filter(url=>url.includes('fixture.invalid/movie'))).toEqual([])
     expect(s.errors).toEqual([])
+})
+
+// Волна 1 (аудит 2027-01): обязательные e2e-кейсы поверх boot()-харнесса.
+// (i) сокет-терминал: пустой сохранённый код доступа не должен активировать ответ серверу
+// (e98c9c05); (ii) /watch на CUB только при включённой телеметрии (dec290f2);
+// (iii) public/youtube.html обязан отдаваться из собранного образа (regression gulp sync_web).
+test('socket terminal ignores an empty saved access code but answers a matching eval',async({page})=>{
+    const s=await boot(page,{socket:true,telemetry:false})
+    await expect.poll(()=>s.frames.some(frame=>frame.method==='start')).toBe(true)
+    s.frames.length=0
+    // положительный контроль: терминал реально жив — совпавший непустой код получает terminal_result
+    await page.evaluate(code=>Lampa.Storage.set('terminal_access',code,true),'browser-fixture-code')
+    s.sendFrame({method:'terminal_eval',data:{code:'browser-fixture-code',eval:'1+1'}})
+    await expect.poll(()=>s.frames.some(frame=>frame.method==='terminal_result')).toBe(true)
+    // регресс e98c9c05: пустой сохранённый код + пустой входящий код не должен отвечать
+    s.frames.length=0
+    await page.evaluate(()=>Lampa.Storage.erase('terminal_access'))
+    s.sendFrame({method:'terminal_activate',data:{code:''}})
+    await page.evaluate(()=>Lampa.Socket.send('timeline',{time:99}))
+    await expect.poll(()=>s.frames.some(frame=>frame.method==='timeline')).toBe(true)
+    expect(s.frames.some(frame=>frame.method==='terminal_result')).toBe(false)
+    expect(s.errors).toEqual([])
+})
+
+test('history add posts the CUB watch endpoint only when telemetry is enabled',async({page})=>{
+    const s=await boot(page,{telemetry:true})
+    await page.evaluate(()=>Lampa.Favorite.add('history',{id:101,source:'tmdb'}))
+    await expect.poll(()=>s.requests.filter(url=>/\/watch\?id=101&cat=movie(?:$|&)/.test(url)).length).toBeGreaterThan(0)
+    expect(s.errors).toEqual([])
+})
+
+test('history add with telemetry disabled makes no CUB watch request',async({page})=>{
+    const s=await boot(page)
+    await page.evaluate(()=>Lampa.Favorite.add('history',{id:101,source:'tmdb'}))
+    await expect.poll(()=>s.requests.filter(url=>/\/watch\?id=/.test(url)).length).toBe(0)
+    expect(await page.evaluate(()=>Lampa.Favorite.get({type:'history'}).some(c=>c.id==101))).toBe(true)
+    expect(s.requests.filter(url=>/\/watch\?id=/.test(url))).toEqual([])
+    expect(s.errors).toEqual([])
+})
+
+test('built image serves the YouTube bridge page',async({page})=>{
+    const response=await page.request.get('/youtube.html?bridgeId=fixture-bridge&videoId=test')
+    expect(response.status()).toBe(200)
+    expect(await response.text()).toContain('YouTube Bridge')
 })
