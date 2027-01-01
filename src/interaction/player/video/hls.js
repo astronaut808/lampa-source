@@ -106,6 +106,15 @@ function update(seconds){
     Cue.draw(active ? (active.text || '') : '')
 }
 
+// this hls.js build (v1.5+) reads only manifestLoadPolicy; legacy manifestLoading* keys are dead Defaults entries
+function manifestPolicy(timeout, retry){
+    return {default: {
+        maxTimeToFirstByteMs: timeout, maxLoadTimeMs: timeout,
+        timeoutRetry: {maxNumRetry: 2, retryDelayMs: 0, maxRetryDelayMs: 0},
+        errorRetry: {maxNumRetry: 1, retryDelayMs: 1000, maxRetryDelayMs: retry}
+    }}
+}
+
 function shouldUseProgram(videoEl, playdata, src, tv){
     const options = Vidaa.profile(src, playdata, tv)
     let use_program = Storage.field('player_hls_method') == 'hlsjs' || Platform.chromeVersion() > 120
@@ -137,8 +146,7 @@ function createProgram(src, videoEl, playdata, callbacks, options){
             maxBufferLength: 40, maxMaxBufferLength: 60,
             maxBufferSize: 100 * 1024 * 1024, backBufferLength: 15
         } : {}),
-        manifestLoadTimeout: timeout,
-        manifestLoadMaxRetryTimeout: playdata.hls_retry_timeout || 30000,
+        manifestLoadPolicy: manifestPolicy(timeout, playdata.hls_retry_timeout || 30000),
         renderTextTracksNatively: false,
         xhrSetup: function(xhr){
             xhr.timeout = timeout
@@ -177,6 +185,7 @@ function createProgram(src, videoEl, playdata, callbacks, options){
         if(!monitor && data.fatal){
             // hls.js gives up on fatal without a try; every manifest-* failure (load, timeout, parse, codecs)
             // has its own retry/fallback below — startLoad/recoverMediaError cannot fix a broken playlist
+            // (retries are bounded by manifestLoadPolicy, see manifestPolicy)
             const manifest = typeof data.details === 'string' && data.details.indexOf('manifest') === 0
             const kind = manifest ? '' : data.type === Hls.ErrorTypes.MEDIA_ERROR ? 'media'
                 : data.type === Hls.ErrorTypes.NETWORK_ERROR ? 'network' : ''
@@ -336,8 +345,7 @@ function createParser(src, playdata, callbacks, options){
     console.log('Player','hls start parse')
 
     const parser = _hls_parser = new Hls({
-        manifestLoadTimeout: timeout,
-        manifestLoadMaxRetryTimeout: playdata.hls_retry_timeout || 30000,
+        manifestLoadPolicy: manifestPolicy(timeout, playdata.hls_retry_timeout || 30000),
         xhrSetup: function(xhr){
             xhr.timeout = timeout
             xhr.ontimeout = function(){

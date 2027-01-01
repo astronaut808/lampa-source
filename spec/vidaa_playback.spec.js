@@ -503,6 +503,17 @@ describe('vanilla program reuse',()=>{
     })
 })
 
+describe('parser manifest config',()=>{
+    it('passes the manifest timeout and retry cap under the keys this hls build actually reads',()=>{
+        const {hls}=setup({enabled:false,data:{hls_manifest_timeout:60000,hls_retry_timeout:15000}})
+        expect(hls.config.manifestLoadTimeout).toBeUndefined()
+        expect(hls.config.manifestLoadMaxRetryTimeout).toBeUndefined()
+        const policy=hls.config.manifestLoadPolicy.default
+        expect(policy).toMatchObject({maxTimeToFirstByteMs:60000,maxLoadTimeMs:60000})
+        expect(policy.timeoutRetry).toMatchObject({maxNumRetry:2,retryDelayMs:0,maxRetryDelayMs:0})
+        expect(policy.errorRetry).toMatchObject({maxNumRetry:1,retryDelayMs:1e3,maxRetryDelayMs:15000})
+    })
+})
 describe('native parser quality',()=>{
     it('skips the duplicate manifest parse when playdata already lists qualities',()=>{
         const {hls,choice,callbacks}=setup({enabled:false,data:{hls_type:'native',quality:{'1080p':url+'?q=1080','720p':url+'?q=720'}}})
