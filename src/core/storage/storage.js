@@ -91,9 +91,11 @@ function task(next){
                 if((committedRevisions[data.key] || 0) > started) return
                 reserve[data.key] = data.value
                 if(own(pending, data.key) || own(removed, data.key)) return
-                // Значение в localStorage новее, значит запись в резерве устарела
-                if(window.localStorage.getItem(data.key) === null) reserve[data.key] = data.value
-                else removeReserve(data.key)
+                // Совпадение с LS-зеркалом — запись остаётся главной копией.
+                // Расхождение: в прошлый раз IndexedDB не записалась, localStorage новее — убираем устаревшую запись
+                let mirror = window.localStorage.getItem(data.key)
+
+                if(mirror !== null && mirror !== String(data.value)) removeReserve(data.key)
             })
         }
 
@@ -179,7 +181,8 @@ function writeReserve(name, write){
     }).catch(e=>{
         if(pending[name] === operation){
             delete pending[name]
-            delete readed[name]
+            // зеркало в localStorage приняло значение — кэш в памяти верен, откатывать нечего
+            if(window.localStorage.getItem(name) === null) delete readed[name]
         }
         console.log('Storage', 'Cache error:', e.message, e.stack, e)
 
@@ -262,7 +265,7 @@ function value(name,empty){
 }
 
 /**
- * Установить значение переменной в оператвную память и localStorage
+ * Установить значение переменной в оперативную память, IndexedDB и localStorage-зеркалом
  * @doc
  * @name set
  * @alias Storage
@@ -291,18 +294,19 @@ function set(name, value, nolisten, callerror){
         return
     }
 
+    // IndexedDB — основной store, localStorage — синхронное зеркало (аудит 2027-01, ч.1 №3).
+    // shortcut: до открытия Cache.db put отваливается и значение живёт только в LS-зеркале до ближайшей перезаписи ключа
+    writeReserve(name, write)
+
     try{
         window.localStorage.setItem(name, write)
         changed(name)
         localRevisions[name] = revisions[name]
-
-        if(reserved(name)) removeReserve(name)
     }
     catch(e){
+        // зеркало не влезло — не страшно: значение уже в IndexedDB, устаревшую LS-копию уберёт коммит writeReserve
         if(isQuotaError(e)){
             console.log('Storage', 'QuotaExceededError:', name, value)
-
-            writeReserve(name, write)
 
             if(callerror) callerror(e)
         }
@@ -508,7 +512,7 @@ function keys(){
 }
 
 /**
- * Восстановить значение из бэкапа, если не влезает в localStorage, то записать в резерв
+ * Восстановить значение из бэкапа: IndexedDB основной записью, localStorage синхронным зеркалом
  * @doc
  * @name restore
  * @alias Storage
@@ -519,22 +523,18 @@ function keys(){
 
 function restore(name, value){
     let write = value + ''
+    let saved = writeReserve(name, write)
 
     try{
         window.localStorage.setItem(name, write)
         changed(name)
         localRevisions[name] = revisions[name]
-        delete readed[name]
-
-        if(reserved(name)) removeReserve(name)
-
-        return Promise.resolve(true)
     }
-    catch(e){
-        if(!isQuotaError(e)) return Promise.resolve(false)
-        delete readed[name]
-        return writeReserve(name, write)
-    }
+    catch(e){}
+
+    delete readed[name]
+
+    return saved
 }
 
 /**

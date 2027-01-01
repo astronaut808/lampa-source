@@ -1,4 +1,5 @@
 import {beforeEach, expect, suite, test, vi} from 'vitest'
+import Cache from '../src/utils/cache'
 
 const cache = vi.hoisted(()=>({ rows: {}, fail: false, delayedRead: null, pendingWrites: null }))
 
@@ -168,7 +169,7 @@ suite('overflow', ()=>{
         expect(cache.rows.name.value).toBe('new')
     })
 
-    test('other errors do not touch the stored value', async ()=>{
+    test('other errors no longer prevent the main IndexedDB write', async ()=>{
         await start()
 
         local.setItem('name', 'old')
@@ -176,8 +177,10 @@ suite('overflow', ()=>{
 
         await overflow('name', 'new')
 
-        expect(local.getItem('name')).toBe('old')
-        expect(cache.rows.name).toBe(undefined)
+        // зеркало упало не по квоте: устаревшая LS-копия вытеснена коммитом, значение живёт в IDB
+        expect(local.getItem('name')).toBe(null)
+        expect(cache.rows.name.value).toBe('new')
+        expect(Storage.get('name')).toBe('new')
     })
 
     test('callerror is called on overflow', async ()=>{
@@ -194,7 +197,7 @@ suite('overflow', ()=>{
 })
 
 suite('reserve stays up to date', ()=>{
-    test('successful write removes the reserve entry', async ()=>{
+    test('successful write updates the reserve entry, eviction no longer loses it', async ()=>{
         await start()
         await overflow('name', 'old')
 
@@ -202,13 +205,14 @@ suite('reserve stays up to date', ()=>{
 
         await flush()
 
-        expect(cache.rows.name).toBe(undefined)
+        expect(cache.rows.name.value).toBe('new')
+        expect(local.getItem('name')).toBe('new')
 
         local.removeItem('name')
 
         await start()
 
-        expect(Storage.get('name', 'default')).toBe('default')
+        expect(Storage.get('name', 'default')).toBe('new')
     })
 
     test('write that fits during a pending overflow is not removed', async ()=>{
@@ -225,7 +229,63 @@ suite('reserve stays up to date', ()=>{
         await flush()
 
         expect(local.getItem('name')).toBe('second')
-        expect(cache.rows.name).toBe(undefined)
+        // IDB-first: строка не удаляется, в ней то же значение, что в зеркале
+        expect(cache.rows.name.value).toBe('second')
+    })
+
+    test('every set reaches IndexedDB first, localStorage mirror is synchronous', async ()=>{
+        await start()
+
+        let order = []
+        let rewrite = Cache.rewriteData
+
+        Cache.rewriteData = (...a)=>{
+            order.push('idb')
+
+            return rewrite(...a)
+        }
+
+        let setItem = local.setItem
+
+        local.setItem = (k, v)=>{
+            order.push('ls')
+
+            return setItem(k, v)
+        }
+
+        cache.pendingWrites = []
+
+        Storage.set('name', 'value')
+
+        Cache.rewriteData = rewrite
+        local.setItem = setItem
+
+        expect(order).toEqual(['idb', 'ls'])                 // put начат до зеркала, зеркало синхронно в set()
+        expect(cache.pendingWrites.length).toBe(1)           // до возврата set()
+        expect(local.getItem('name')).toBe('value')          // немедленное чтение возможно
+        expect(Storage.get('name')).toBe('value')
+
+        cache.pendingWrites[0].commit()
+        cache.pendingWrites = null
+
+        await flush()
+
+        expect(cache.rows.name.value).toBe('value')
+        expect(local.getItem('name')).toBe('value')          // зеркало не вытесняется при успехе
+    })
+
+    test('a normal write survives restart when localStorage gets evicted', async ()=>{
+        await start()
+
+        Storage.set('name', 'v1')
+
+        await flush()
+
+        local.clear()
+
+        await start()
+
+        expect(Storage.get('name', 'default')).toBe('v1')    // сегодня: потеряна — строка в IDB не писалась
     })
 
     test('stale entries are dropped on start', async ()=>{
@@ -503,7 +563,7 @@ suite('JSON.stringify error', ()=>{
 })
 
 suite('restore', ()=>{
-    test('value that fits goes to localStorage and removes the reserve entry', async ()=>{
+    test('value that fits goes to localStorage and updates the reserve entry', async ()=>{
         await start()
         await overflow('name', 'old')
 
@@ -512,7 +572,7 @@ suite('restore', ()=>{
         await flush()
 
         expect(local.getItem('name')).toBe('new')
-        expect(cache.rows.name).toBe(undefined)
+        expect(cache.rows.name.value).toBe('new')
     })
 
     test('value that does not fit goes to the reserve', async ()=>{
@@ -541,14 +601,14 @@ suite('restore', ()=>{
         expect(local.getItem('name')).toBe('old')
     })
 
-    test('other errors are reported as not saved', async ()=>{
+    test('storage errors no longer lose the restore: IndexedDB answers for it', async ()=>{
         await start()
 
         local.limit = 0
         local.error = quotaError('SecurityError', 18)
 
-        expect(await Storage.restore('name', 'new')).toBe(false)
-        expect(cache.rows.name).toBe(undefined)
+        expect(await Storage.restore('name', 'new')).toBe(true)
+        expect(cache.rows.name.value).toBe('new')
     })
 })
 
@@ -688,12 +748,17 @@ suite('storage mutation and hydration races',()=>{
         Storage.set('favorite','new-local')
         local.limit=0
         const restore=Storage.restore('favorite','same')
+        // IDB-first: каждое set тоже пишет в резерв — операции [set, set, restore]
         cache.pendingWrites[0].commit()
         await flush()
         expect(local.getItem('favorite')).toBe('new-local')
-        cache.pendingWrites[1].reject(new Error('cannot commit'))
+        cache.pendingWrites[1].commit()
+        await flush()
+        cache.pendingWrites[2].reject(new Error('cannot commit'))
         expect(await restore).toBe(false)
         expect(local.getItem('favorite')).toBe('new-local')
         expect(Storage.value('favorite')).toBe('new-local')
+        cache.pendingWrites=null
+        expect(cache.rows.favorite.value).toBe('new-local')
     })
 })
