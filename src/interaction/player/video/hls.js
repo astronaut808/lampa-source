@@ -466,13 +466,15 @@ function buildLevels(savedLevel){
         if(_hls.currentLevel >= 0) current_level = _hls.levels[_hls.currentLevel].title
     }
 
-    if(profile && profile.mode !== 'fixed'){
+    // Внешнее ревью 2027-01: и без профиля (vanilla) панель обязана отдавать AUTO — иначе
+    // ручной пин currentLevel не снимается. Для fixed-режима, как и раньше, строки AUTO нет.
+    if((profile && profile.mode !== 'fixed') || !profile){
         const instance = _hls
         const auto = {
             title:'AUTO', quality:'AUTO', selected:instance.manualLevel === -1,
             set enabled(value){
                 if(!value || instance !== _hls) return
-                profile.manual = undefined
+                if(profile) profile.manual = undefined
                 instance.currentLevel = -1
             }
         }

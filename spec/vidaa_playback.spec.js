@@ -81,11 +81,11 @@ describe('VIDAA HLS profile',()=>{
         expect(hls.manualLevel).toBe(-1)
         expect(vi.getTimerCount()).toBe(0)
     })
-    it('follows the panel quality label with free ABR only without a profile',()=>{
+    it('vanilla follows the panel quality label but shows AUTO while ABR is free',()=>{
         const {hls,callbacks}=setup({enabled:false})
         hls.emit('switch',{level:0})
         expect(callbacks.levels).toHaveBeenCalledOnce()
-        expect(callbacks.levels.mock.calls[0][1]).toBe('1080p')
+        expect(callbacks.levels.mock.calls[0][1]).toBe('AUTO')
         expect(callbacks.levels.mock.calls[0][0][0].selected).toBe(true)
         const active=setup()
         active.hls.emit('switch',{level:1})
@@ -507,8 +507,9 @@ describe('vanilla program reuse',()=>{
         expect(stream.currentLevel()).toBe(-1)
         const built=stream.buildLevels()
         expect(stream.currentLevel()).toBe(-1)
-        expect(built.levels[1].quality).toBe('2160p')
-        built.levels[1].enabled=true
+        expect(built.levels[0].title).toBe('AUTO')
+        expect(built.levels[2].quality).toBe('2160p')
+        built.levels[2].enabled=true
         expect(hls.manualLevel).toBe(1)
         expect(stream.currentLevel()).toBe(1)
     })
@@ -518,7 +519,31 @@ describe('vanilla program reuse',()=>{
         expect(()=>hls.emit('switch',{level:2})).not.toThrow()
         expect(()=>stream.buildLevels()).not.toThrow()
         expect(callbacks.levels).toHaveBeenCalledTimes(2)
-        expect(callbacks.levels.mock.calls[1][0]).toBe(hls.levels)
+        // Внешнее ревью 2027-01: список теперь [AUTO, ...уровни] — сами объекты уровней не копируются
+        expect(callbacks.levels.mock.calls[1][0]).toHaveLength(4)
+        expect(callbacks.levels.mock.calls[1][0][1]).toBe(hls.levels[0])
+    })
+    // Внешнее ревью 2027-01: ручной выбор качества в vanilla вешал уровень без возврата к авто
+    it('gives vanilla an AUTO row to undo a manual pin',()=>{
+        const {hls,stream}=setup({enabled:false})
+        hls.emit('parsed')
+        let built=stream.buildLevels()
+        expect(built.levels[0].title).toBe('AUTO')
+        expect(built.levels[0].selected).toBe(true)
+        expect(built.current).toBe('AUTO')
+        expect(built.levels.slice(1).every(l=>!l.selected)).toBe(true)
+        built.levels[1].enabled=true
+        expect(hls.manualLevel).toBe(0)
+        built=stream.buildLevels()
+        expect(built.levels[0].selected).toBe(false)
+        expect(built.current).toBe('1080p')
+        built.levels[0].enabled=true
+        expect(hls.manualLevel).toBe(-1)
+        expect(stream.currentLevel()).toBe(-1)
+        built=stream.buildLevels()
+        expect(built.current).toBe('AUTO')
+        expect(built.levels[0].selected).toBe(true)
+        expect(built.levels.slice(1).every(l=>!l.selected)).toBe(true)
     })
 })
 
