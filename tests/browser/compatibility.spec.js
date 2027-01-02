@@ -279,7 +279,7 @@ test('reserved settings survive reload, a local replacement and erase',async({pa
     await page.evaluate(key=>Lampa.Storage.set(key,{updated:true}),key)
     // IDB-first (5bb5b3d1): успешная локальная запись ОБНОВЛЯЕТ авторитетную строку, а не вытесняет её;
     // стирание строки остаётся только за erase() — ниже он и проверен на null
-    await expect.poll(()=>page.evaluate(key=>Lampa.Cache.getData('storage',key),key)).toBe('{"updated":true}')
+    await expect.poll(()=>page.evaluate(key=>Lampa.Cache.getData('storage',key).then(row=>row && row.value),key)).toBe('{"updated":true}')
     await reloadedCatalog(page)
     expect(await page.evaluate(key=>Lampa.Storage.get(key),key)).toEqual({updated:true})
     await overflowingPreference(page,key,{eraseFromReserve:true})
