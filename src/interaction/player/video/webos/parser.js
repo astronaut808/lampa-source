@@ -240,7 +240,8 @@ function create(_video){
     this.search = function(){
         count++
     
-        if(count > 3){
+        if(count > 33){
+            // hard ceiling ~10s for slow starts; the success path clears timers in rootSubscribe
             clearInterval(timer)
             clearInterval(timer_repet)
         }

@@ -172,7 +172,6 @@ function snapshot(){
             geo: Boolean(settings.geo),
             mirrors: Boolean(settings.mirrors),
             services: Boolean(settings.services),
-            youtube: Boolean(settings.youtube),
             iptv_mode: Boolean(settings.iptv)
         },
         navigation: navigation(),

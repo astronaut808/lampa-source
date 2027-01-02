@@ -5,13 +5,15 @@ const movie = {id: 101, title: 'Smoke movie', original_title: 'Smoke movie', ove
     poster_path: '/poster.svg', backdrop_path: null, genre_ids: [18], adult: false}
 const profileName = '<fixture-name>Viewer</fixture-name>'
 const achievementsTraffic = /\/api\/(?:achievements\/|history\/finish(?:[/?]|$)|friends\/achievements(?:[/?]|$))/
-const forbidden = /\/api\/metric\/|\/api\/kinopoisk\/list|\/api\/extensions\/install|\/api\/ad\/|personal\.lampa|google-analytics\.com|googletagmanager\.com|\/plugin\/(shots|engineer|halloween|black-friday|snow|new-year|womens-day)(?:[/?]|$)/
+const forbidden = /\/api\/metric\/|\/api\/kinopoisk\/list|\/api\/extensions\/install|\/api\/ad\/|personal\.lampa|google-analytics\.com|googletagmanager\.com|\/plugin\/(shots|engineer|halloween|black-friday|snow|new-year|womens-day|sport|tsarea)(?:[/?]|$)/
 
 async function boot(page, {vidaa = false, telemetry = false, achievements = false, presence = false, socket = false, detailsStatus = 200, optionalDelay = 0, detailsDelay = 0, contentFiltering, trailersEnabled, includeTrailer = false, adultFlags = {}} = {}){
     const requests = [], errors = [], frames = []
+    let socketRoute
     page.on('request', request=>requests.push(request.url()))
     page.on('pageerror', error=>errors.push(error.message))
     if(socket) await page.routeWebSocket('**/socket.fixture.invalid/**', route=>{
+        socketRoute = route
         route.onMessage(raw=>{if(raw !== 'ping') frames.push(JSON.parse(String(raw)))})
     })
     await page.addInitScript(({socket})=>{
@@ -30,8 +32,6 @@ async function boot(page, {vidaa = false, telemetry = false, achievements = fals
         if(local && url.pathname === '/runtime-config.js' && (telemetry || achievements || presence || typeof contentFiltering === 'boolean' || typeof trailersEnabled === 'boolean')){
             return route.fulfill({contentType:'application/javascript',body:'window.LampaRuntimeConfig=' + JSON.stringify({cubTelemetryEnabled:telemetry,cubAchievementsEnabled:achievements,cubPresenceEnabled:presence,builtinAdsEnabled:false,kinopoiskEnabled:false,contentFilteringEnabled:contentFiltering,trailersEnabled,shotsEnabled:false,seasonalEventsEnabled:false,postPlaybackReactionsEnabled:false})})
         }
-        if(local && url.pathname === '/plugins_black_list.json') return json([])
-        if(local && url.pathname === '/plugins/modification.js') return route.fulfill({contentType:'application/javascript',body:''})
         if(local) return route.continue()
         if(url.pathname.startsWith('/3/')){
             if(/\/credits$/.test(url.pathname)) return json({cast:[],crew:[]})
@@ -46,6 +46,8 @@ async function boot(page, {vidaa = false, telemetry = false, achievements = fals
             return json({results:[movie],page:1,total_pages:1,total_results:1})
         }
         if(url.pathname.includes('/api/plugins/blacklist')) return json([])
+        // src/services/lgbt.js делает lgbt.forEach — без заглушки прилетает объект-дефолт и pageerror (e.forEach is not a function)
+        if(url.pathname.endsWith('/lgbt.json')) return json([])
         if(url.pathname.includes('/api/reactions/') || url.pathname.includes('/metadata')){
             if(optionalDelay) await new Promise(resolve=>setTimeout(resolve, optionalDelay))
             if(page.isClosed()) return
@@ -64,7 +66,10 @@ async function boot(page, {vidaa = false, telemetry = false, achievements = fals
     await page.goto('/?component=main&source=tmdb&page=1')
     await expect(page.locator('.welcome')).toHaveCount(0)
     await expect(page.locator('.card__title').filter({hasText:'Smoke movie'}).first()).toBeVisible()
-    return {requests,errors,frames}
+    return {requests,errors,frames,sendFrame:msg=>{
+        if(!socketRoute) throw new Error('websocket route not captured')
+        socketRoute.send(JSON.stringify(msg))
+    }}
 }
 
 for(const presence of [false,true]){
@@ -146,15 +151,15 @@ test('a 404 details response ends loading instead of leaving a spinner', async({
     expect(s.errors).toEqual([])
 })
 
-for(const disabled of [false,true]){
-    test('card opens with trailers '+(disabled?'disabled':'enabled by default'),async({page})=>{
-        const s=await boot(page,{trailersEnabled:disabled ? false : undefined,includeTrailer:true})
+for(const mode of ['default','enabled','disabled']){
+    test('card opens with trailers '+mode,async({page})=>{
+        const s=await boot(page, mode==='default' ? {includeTrailer:true} : {trailersEnabled:mode==='enabled',includeTrailer:true})
         await page.locator('.card').first().click()
         await expect(page.locator('.full-start-new__title')).toHaveText('Smoke movie')
         await expect(page.locator('.activity__loader:visible')).toHaveCount(0)
         const videos=s.requests.filter(url=>/\/3\/movie\/101\/videos(?:\?|$)/.test(url))
-        expect(videos).toHaveLength(disabled?0:1)
-        await expect(page.locator('.full-start-new .view--trailer')).toHaveCount(disabled?0:1)
+        expect(videos).toHaveLength(mode==='enabled'?1:0)
+        await expect(page.locator('.full-start-new .view--trailer')).toHaveCount(mode==='enabled'?1:0)
         await page.evaluate(()=>Lampa.Activity.back())
         await expect(page.locator('.card__title').filter({hasText:'Smoke movie'}).first()).toBeVisible()
         expect(s.errors).toEqual([])
@@ -272,7 +277,9 @@ test('reserved settings survive reload, a local replacement and erase',async({pa
     await reloadedCatalog(page)
     expect(await page.evaluate(key=>Lampa.Storage.get(key),key)).toEqual(saved)
     await page.evaluate(key=>Lampa.Storage.set(key,{updated:true}),key)
-    await expect.poll(()=>page.evaluate(key=>Lampa.Cache.getData('storage',key),key)).toBe(null)
+    // IDB-first (5bb5b3d1): успешная локальная запись ОБНОВЛЯЕТ авторитетную строку, а не вытесняет её;
+    // стирание строки остаётся только за erase() — ниже он и проверен на null
+    await expect.poll(()=>page.evaluate(key=>Lampa.Cache.getData('storage',key).then(row=>row && row.value),key)).toBe('{"updated":true}')
     await reloadedCatalog(page)
     expect(await page.evaluate(key=>Lampa.Storage.get(key),key)).toEqual({updated:true})
     await overflowingPreference(page,key,{eraseFromReserve:true})
@@ -292,6 +299,35 @@ test('cache cleanup keeps reserved preferences in real IndexedDB',async({page})=
     await page.evaluate(()=>Lampa.Cache.clearAll(['storage']))
     await reloadedCatalog(page)
     expect(await page.evaluate(key=>Lampa.Storage.get(key),key)).toEqual(saved)
+    expect(s.errors).toEqual([])
+})
+
+test('request cache older than 30 days is pruned on start, non-matching and fresh entries survive',async({page})=>{
+    const s=await boot(page)
+    const stale=Date.now()-31*864e5
+
+    // писатели db.js всегда ставят time сами — просроченную запись кладём напрямую в 'other'
+    await page.evaluate(stale=>new Promise((resolve,reject)=>{
+        const open=indexedDB.open('lampa_cache',7)
+        open.onerror=()=>reject(open.error||new Error('open failed'))
+        open.onsuccess=()=>{
+            const db=open.result,transaction=db.transaction(['other'],'readwrite'),store=transaction.objectStore('other')
+            store.put({key:'request_e2e_stale',value:'gone',time:stale})
+            store.put({key:'request_e2e_fresh',value:'kept',time:Date.now()})
+            store.put({key:'account_bookmarks_e2e_probe',value:'kept',time:stale})
+            transaction.oncomplete=()=>{db.close();resolve()}
+            transaction.onabort=()=>reject(transaction.error||new Error('put aborted'))
+        }
+    }),stale)
+
+    await reloadedCatalog(page)
+
+    const read=key=>page.evaluate(key=>Lampa.Cache.getData('other',key),key)
+
+    // prune (039fa5dc) — fire-and-forget после открытия базы на старте; ждём фактического удаления
+    await expect.poll(()=>read('request_e2e_stale'),{timeout:15000}).toBeNull()
+    expect(await read('request_e2e_fresh')).toBe('kept')
+    expect(await read('account_bookmarks_e2e_probe')).toBe('kept')
     expect(s.errors).toEqual([])
 })
 
@@ -375,5 +411,42 @@ test('VIDAA HLS diagnostics show measured rates and remember the next engine wit
     await page.evaluate(()=>Lampa.Controller.back())
     await expect(panel).toBeHidden()
     expect(s.requests.filter(url=>url.includes('fixture.invalid/movie'))).toEqual([])
+    expect(s.errors).toEqual([])
+})
+
+// Волна 1 (аудит 2027-01): обязательные e2e-кейсы поверх boot()-харнесса.
+// (i) сокет-терминал: пустой сохранённый код доступа не должен активировать ответ серверу
+// (e98c9c05); (ii) /watch на CUB только при включённой телеметрии (dec290f2).
+test('socket terminal ignores an empty saved access code but answers a matching eval',async({page})=>{
+    const s=await boot(page,{socket:true,telemetry:false})
+    await expect.poll(()=>s.frames.some(frame=>frame.method==='start')).toBe(true)
+    s.frames.length=0
+    // положительный контроль: терминал реально жив — совпавший непустой код получает terminal_result
+    await page.evaluate(code=>Lampa.Storage.set('terminal_access',code,true),'browser-fixture-code')
+    s.sendFrame({method:'terminal_eval',data:{code:'browser-fixture-code',eval:'1+1'}})
+    await expect.poll(()=>s.frames.some(frame=>frame.method==='terminal_result')).toBe(true)
+    // регресс e98c9c05: пустой сохранённый код + пустой входящий код не должен отвечать
+    s.frames.length=0
+    await page.evaluate(()=>Lampa.Storage.erase('terminal_access'))
+    s.sendFrame({method:'terminal_activate',data:{code:''}})
+    await page.evaluate(()=>Lampa.Socket.send('timeline',{time:99}))
+    await expect.poll(()=>s.frames.some(frame=>frame.method==='timeline')).toBe(true)
+    expect(s.frames.some(frame=>frame.method==='terminal_result')).toBe(false)
+    expect(s.errors).toEqual([])
+})
+
+test('history add posts the CUB watch endpoint only when telemetry is enabled',async({page})=>{
+    const s=await boot(page,{telemetry:true})
+    await page.evaluate(()=>Lampa.Favorite.add('history',{id:101,source:'tmdb'}))
+    await expect.poll(()=>s.requests.filter(url=>/\/watch\?id=101&cat=movie(?:$|&)/.test(url)).length).toBeGreaterThan(0)
+    expect(s.errors).toEqual([])
+})
+
+test('history add with telemetry disabled makes no CUB watch request',async({page})=>{
+    const s=await boot(page)
+    await page.evaluate(()=>Lampa.Favorite.add('history',{id:101,source:'tmdb'}))
+    await expect.poll(()=>s.requests.filter(url=>/\/watch\?id=/.test(url)).length).toBe(0)
+    expect(await page.evaluate(()=>Lampa.Favorite.get({type:'history'}).some(c=>c.id==101))).toBe(true)
+    expect(s.requests.filter(url=>/\/watch\?id=/.test(url))).toEqual([])
     expect(s.errors).toEqual([])
 })

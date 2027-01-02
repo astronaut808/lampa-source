@@ -38,6 +38,23 @@ function setupConsole(runtime = {}){
     return {Logger, console, Socket}
 }
 
+function setupWatched(runtime = {}){
+    const window = {LampaRuntimeConfig: runtime}
+    const CustomConfig = loadBrowserModule('src/custom/config.js', {window})
+    const get = vi.fn()
+    const handlers = []
+    const Watched = loadBrowserModule('src/services/watched.js', {
+        CustomConfig,
+        Favorite: {listener: {follow: (types, cb)=>handlers.push(cb)}},
+        Manifest: {cub_domain: 'cub.example'},
+        Utils: {protocol: ()=> 'https://'},
+        $: {get}
+    })
+    Watched.init()
+    const add = card=>handlers.forEach(cb=>cb({where: 'history', card}))
+    return {get, add}
+}
+
 describe('external CUB telemetry policy', ()=>{
     it.each([undefined, false, 'false', 'true', 0, 1])('does not collect or send telemetry with flag %s', value=>{
         const s = setup({cubTelemetryEnabled: value})
@@ -60,6 +77,19 @@ describe('external CUB telemetry policy', ()=>{
         expect(urls.some(url=>url.includes('/api/metric/stat?method=player_start'))).toBe(true)
         expect(urls.some(url=>url.includes('/api/metric/histogram?method=adview'))).toBe(true)
         expect(s.follow.mock.calls.map(([event])=>event)).toEqual(['start', 'external'])
+    })
+
+    it('does not ping the tmdb watch endpoint on history adds without telemetry opt-in', ()=>{
+        const s = setupWatched({cubTelemetryEnabled: false})
+        s.add({id: 1, source: 'tmdb'})
+        expect(s.get).not.toHaveBeenCalled()
+    })
+
+    it('sends exactly one tmdb watch request per history add when telemetry is enabled', ()=>{
+        const s = setupWatched({cubTelemetryEnabled: true})
+        s.add({id: 1, source: 'tmdb', original_name: 'show'})
+        expect(s.get).toHaveBeenCalledTimes(1)
+        expect(s.get).toHaveBeenCalledWith('https://tmdb.cub.example/watch?id=1&cat=tv')
     })
 
     it('keeps console logs local even if an old remote-terminal code is saved', ()=>{

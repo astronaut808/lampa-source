@@ -746,6 +746,7 @@ export default {
     time_reset: 'Reset timecode',
 
     settings_clear_cache: 'Cache and data cleared',
+    settings_clear_cache_fail: 'Cache was not fully cleared',
     settings_user_links: 'Custom Link',
     settings_for_local: 'For local TorrServer',
     settings_add: 'Add',

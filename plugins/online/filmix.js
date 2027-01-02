@@ -79,7 +79,6 @@ function filmix(component, _object){
             window.filmix.is_max_qualitie = true
 
             network.clear()
-            network.timeout(10000)
             network.silent(url + 'user_profile?' + dev_token, function (found) {
                 if (found && found.user_data) {
                     if (found.user_data.is_pro) window.filmix.max_qualitie      = 1080
@@ -87,13 +86,12 @@ function filmix(component, _object){
                 }
 
                 end_search(filmix_id)
-            })
+            }, null, null, {timeout: 10000})
         }
         else end_search(filmix_id)
 
         function end_search(filmix_id) {
             network.clear();
-            network.timeout(10000);
             network.silent((window.filmix.is_max_qualitie ? url + 'post/' + filmix_id : url + 'post/' + filmix_id) + '?' + dev_token, function (found) {
                 if (found && Object.keys(found).length) {
                     success(found)
@@ -103,7 +101,7 @@ function filmix(component, _object){
                 else component.emptyForQuery(select_title)
             }, function (a, c) {
                 component.empty(network.errorDecode(a, c))
-            })
+            }, null, {timeout: 10000})
         }
     }
 

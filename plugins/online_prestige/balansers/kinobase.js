@@ -378,7 +378,6 @@ function kinobase(component, _object) {
     function getPage(url){
         network.clear()
 
-        network.timeout(1000 * 10)
         
         network.native(embed+url, (str)=>{
             str = str.replace(/\n/g, '')
@@ -403,7 +402,6 @@ function kinobase(component, _object) {
 
                 network.clear()
 
-                network.timeout(1000 * 10)
 
                 network.native(embed + data_url, (user_data) => {
                     if (typeof user_data.vod_hash == "string") {
@@ -417,7 +415,6 @@ function kinobase(component, _object) {
 
                         network.clear()
 
-                        network.timeout(1000 * 10)
 
                         network.native(embed + file_url, (files) => {
                             component.loading(false)
@@ -429,7 +426,7 @@ function kinobase(component, _object) {
                             append(filtered())
                         }, (a, c) => {
                             component.doesNotAnswer()
-                        }, false, {
+                        }, false, { timeout: 1000 * 10,
                             dataType: 'text'
                         })
                     }
@@ -437,13 +434,13 @@ function kinobase(component, _object) {
 
                 }, (a,c) => {
                     component.doesNotAnswer()
-                })
+                }, null, {timeout: 1000 * 10})
 
             }
             else component.doesNotAnswer()
         },(a,c)=>{
             component.doesNotAnswer()
-        }, false, {
+        }, false, { timeout: 1000 * 10,
             dataType: 'text'
         })
     }

@@ -13,6 +13,13 @@ ghcr.io/astronaut808/lampa-source-metrics
 - Git-тег `custom-v0.1.0`: `custom-v0.1.0` и `sha-<короткий SHA>`;
 - ручной запуск workflow: `sha-<короткий SHA>`.
 
+### Превью-теги для PR
+
+Workflow `.github/workflows/pr-preview.yml` на каждый push в PR в `custom/main`
+публикует для обоих образов `sha-<короткий SHA head-коммита>` и rolling-алиас
+`pr-<номер PR>` (перезаписывается, `latest` не затрагивается). Удаляются
+политикой хранения GHCR; cleanup в workflow нет.
+
 Оба образа собираются для `linux/amd64` и `linux/arm64`. Основной образ содержит
 статическую Lampa, а `lampa-source-metrics` — локальный collector метрик запуска.
 Во время Docker build автоматически выполняются тесты и production-сборка.

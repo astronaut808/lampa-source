@@ -16,6 +16,8 @@ class WorkerArray{
         this.owner  = 0 // профиль, которому принадлежит текущий список, 0 — без аккаунта
         this.send_timers = {}
         this.send_rate   = { count: 0, reset: 0 }
+        this.resync_at   = 0 // кулдаун полной пересылки списка, внешнее ревью 2027-01
+        this.resync_timer = null // один отложенный resync на worker (внешнее ревью 2027-01)
     }
 
     /**
@@ -141,6 +143,30 @@ class WorkerArray{
         Socket.listener.follow('open',(e)=>{
             if(Date.now() - start_time > 1000 * 60 * 5){
                 schedule(10 * 1000, false, true)
+            }
+        })
+
+        // cloud-очередь переполнялась и выбросила изменения этого поля — отправляем весь текущий список заново
+        Lampa.Listener.follow('worker_storage',(e)=>{
+            if(e.type == 'resync' && e.name == this.field && e.profile == this.owner && this.ready() && Account.Permit.sync && Account.hasPremium()){
+                let run = ()=>{
+                    this.resync_timer = 0
+
+                    // Переполнение очереди помечает поле заново при каждом успешном флаше — без кулдауна штормит до дренажа всего списка
+                    if(Date.now() - (this.resync_at || 0) < 60000) return
+                    this.resync_at = Date.now()
+
+                    this.data = Arrays.clone(this.empty)
+
+                    // снимок только для отправки: cache() при длине > limit подрезал и перезаписывал локальный список (storage.js:370)
+                    this.save(Arrays.clone(Storage.get(this.field, JSON.stringify(this.empty))))
+                }
+
+                // cloud.resync уже снял dirty-флаг: потерять запрос в кулдауне — значит не дослать поле никогда, откладываем до конца окна
+                if(Date.now() - (this.resync_at || 0) < 60000){
+                    if(!this.resync_timer) this.resync_timer = setTimeout(run, 60000 - (Date.now() - this.resync_at))
+                }
+                else run()
             }
         })
 

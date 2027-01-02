@@ -146,4 +146,74 @@ describe('screensaver lifecycle', ()=>{
         expect(URL.createObjectURL).not.toHaveBeenCalled()
         saver.destroy()
     })
+
+    // Аудит 2027-01 ч.2 №10 (план 2.9): resetTimer вызывается на каждый timeupdate (~4/с)
+    // и должен перевооружать таймер не чаще раза в 5с, но сразу после показа/скрытия слайдшоу
+    test('throttles idle resets to 5s while armed and re-arms immediately after the slideshow stops', ()=>{
+        let now=0, armed=0, cleared=0, fired
+        let Screensaver=loadBrowserModule('src/interaction/screensaver.js',{
+            Subscribe:()=>({send:vi.fn(),follow:vi.fn()}),
+            Storage:{field:key=>({screensaver:true,screensaver_time:1,screensaver_type:'chrome'})[key]},
+            Keypad:{listener:{follow:vi.fn()}},
+            Nature:class{create(){} render(){return {}} destroy(){}},
+            Chrome:class{create(){} render(){return {}} destroy(){}},
+            Cub:class{}, Aerial:class{}, $:v=>v==='body'?{append:vi.fn()}:layer(), window:{},
+            Date:{now:()=>now},
+            setTimeout:cb=>{armed++; fired=cb; return armed},
+            clearTimeout:()=>{cleared++}
+        }).constructor
+        const saver=new Screensaver()
+        saver.html=layer()
+        saver.enabled=true
+
+        saver.resetTimer()
+        expect(armed).toBe(1)
+        const clearedAtArm=cleared
+
+        for(let i=1;i<20;i++){ now=i*250; saver.resetTimer() } // ~5с тиков timeupdate
+        expect(armed).toBe(1)
+        expect(cleared).toBe(clearedAtArm)
+
+        now=5000; saver.resetTimer()                          // дальше 5с — обычное перевооружение
+        expect(armed).toBe(2)
+
+        now=65000; fired()                                    // таймер сработал — показано слайдшоу
+        expect(saver.worked).toBe(true)
+        now=65100; saver.resetTimer()                         // активность во время слайдшоу — без перевооружения
+        expect(armed).toBe(2)
+
+        saver.stopSlideshow()                                 // закрытие <5с после последнего сброса
+        expect(armed).toBe(3)                                 // обратный отсчёт обязан возобновиться сразу
+    })
+
+    // Аудит 2027-01 ревью F6: тот же троттлинг не имеет права удерживать взведённый таймер,
+    // когда скринсейвер уже недоступен (выключен / выключено поле / уже показал)
+    test('disabling within the 5s throttle window disarms the pending timer', ()=>{
+        let now=0, armed=0, timers=new Map(), next=0
+        let Screensaver=loadBrowserModule('src/interaction/screensaver.js',{
+            Subscribe:()=>({send:vi.fn(),follow:vi.fn()}),
+            Storage:{field:key=>({screensaver:true,screensaver_time:1,screensaver_type:'chrome'})[key]},
+            Keypad:{listener:{follow:vi.fn()}},
+            Nature:class{create(){} render(){return {}} destroy(){}},
+            Chrome:class{create(){} render(){return {}} destroy(){}},
+            Cub:class{}, Aerial:class{}, $:v=>v==='body'?{append:vi.fn()}:layer(), window:{},
+            Date:{now:()=>now},
+            setTimeout:(cb)=>{armed++; timers.set(++next, cb); return next},
+            clearTimeout:(id)=>timers.delete(id)
+        }).constructor
+
+        const saver=new Screensaver()
+        saver.html=layer()
+        saver.enabled=true
+        saver.resetTimer()
+        expect(armed).toBe(1)
+
+        now=1000; saver.toggle(false)                         // выключение через 1с (<5с)
+        expect(saver.timer).toBe(null)
+        expect(timers.size).toBe(0)                           // pending timer really disarmed, not just nulled
+
+        now=59000; [...timers.values()].forEach(f=>f())       // штатный момент сработки — очереди не осталось
+        expect(timers.size).toBe(0)
+        expect(saver.worked).toBe(false)                      // показ не должен состояться
+    })
 })

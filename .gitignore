@@ -31,3 +31,6 @@ PROGRESS.md
 TASKS.md
 playwright-report/
 test-results/
+.ecc/
+.kilo/
+.impeccable/

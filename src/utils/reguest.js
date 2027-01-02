@@ -614,9 +614,6 @@ function Request(){
                 $.ajax(data);
             }
         })
-        
-
-        need.timeout  = 1000 * 30;
     }
 
     /**
@@ -677,8 +674,6 @@ function Request(){
         params.timeout = !Mirrors.connected() && params.url.indexOf(Manifest.cub_domain) >= 0 ? 3000 : params.timeout || need.timeout;
 
         Android.httpReq(params, {complite: success, error: error})
-
-        need.timeout  = 1000 * 30;
     }
 
     function native(params){

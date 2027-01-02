@@ -288,7 +288,6 @@ function get(method, params = {}, oncomplete, onerror, cache = false){
     let u = url(method, params)
     let s = method.match(/tv\/(\d+)\/season\/(\d+)/)
     
-    network.timeout(1000 * 10)
     network.silent(u,(json)=>{
         json.url    = method
         json.source = source
@@ -331,7 +330,8 @@ function get(method, params = {}, oncomplete, onerror, cache = false){
         if(s) seasonFix(parseInt(s[2]), method, params = {}, oncomplete, onerror, cache)
         else if(onerror) onerror()
     }, false, {
-        cache: cache
+        cache: cache,
+        timeout: 1000 * 10
     })
 }
 
@@ -348,7 +348,6 @@ function img(src, size){
 function seasonFix(season_need, method, params = {}, oncomplete, onerror, cache){
     method = method.replace(/\/season\/(\d+)/,'/season/1')
 
-    network.timeout(1000 * 10)
     network.silent(url(method, params),(new_json)=>{
         new_json.url    = method
         new_json.source = source
@@ -370,7 +369,8 @@ function seasonFix(season_need, method, params = {}, oncomplete, onerror, cache)
         }
         else if(onerror) onerror()
     }, onerror, false, {
-        cache: cache
+        cache: cache,
+        timeout: 1000 * 10
     })
 }
 

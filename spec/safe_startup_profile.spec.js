@@ -36,8 +36,13 @@ function generateRuntimeConfig(environment = {}) {
 }
 
 describe('safe startup profile', () => {
-    it('keeps playback libraries eager', () => {
-        expect(libs).toContain("['hls/hls.js', 'dash/dash.js', 'qrcode/qrcode.js']")
+    it('keeps hls eager and defers dash/qrcode to first use', () => {
+        expect(libs).toContain("Utils.vendorUrl('hls/hls.js')")
+        expect(libs).not.toContain('dash/dash.js')
+        expect(libs).not.toContain('qrcode/qrcode.js')
+
+        const video = fs.readFileSync(new URL('../src/interaction/player/video.js', import.meta.url), 'utf8')
+        expect(video).toContain("Utils.ensureLib('dash/dash.js'")
     })
 
     it('keeps VIDAA profiles opt-in across static and container builds', ()=>{
@@ -56,8 +61,13 @@ describe('safe startup profile', () => {
         expect(libs).toContain('/plugin/shots')
     })
 
-    it('keeps the legacy YouTube API for extension compatibility', () => {
-        expect(index).toContain('www.youtube.com/iframe_api')
+    it('contains no legacy YouTube iframe api in any shipped template (module removed)', () => {
+        for(const path of ['public/index.html', 'index/tizen/index.html', 'index/webos/index.html', 'index/github/index.html']){
+            expect(fs.readFileSync(new URL('../' + path, import.meta.url), 'utf8')).not.toContain('iframe_api')
+        }
+        expect(fs.existsSync(new URL('../src/interaction/youtube.js', import.meta.url))).toBe(false)
+        expect(fs.existsSync(new URL('../src/interaction/player/youtube.js', import.meta.url))).toBe(false)
+        expect(fs.existsSync(new URL('../public/youtube.html', import.meta.url))).toBe(false)
     })
 
     it('enables gzip for text assets', () => {
@@ -74,7 +84,8 @@ describe('safe startup profile', () => {
         expect(config).toContain('builtinAdsEnabled: false')
         expect(config).toContain('kinopoiskEnabled: false')
         expect(config).toContain('shotsEnabled: false')
-        expect(config).toContain('trailersEnabled: true')
+        expect(config).toContain('servicesPluginsEnabled: false')
+        expect(config).toContain('trailersEnabled: false')
         expect(config).toContain('seasonalEventsEnabled: false')
         expect(config).toContain('postPlaybackReactionsEnabled: false')
         expect(config).toContain('cubWatchHistoryEnabled: true')
@@ -84,6 +95,14 @@ describe('safe startup profile', () => {
         expect(config).toContain('networkMetricsEnabled: true')
         expect(config).toContain('progressiveCardEnabled: true')
         expect(config).toContain('fastStartupEnabled: true')
+        expect(config).toContain("region: 'auto'")
+    })
+
+    it('emits a sanitized lowercase LAMPA_REGION string', ()=>{
+        expect(generateRuntimeConfig({LAMPA_REGION: 'FI'})).toContain("region: 'fi'")
+        expect(generateRuntimeConfig({LAMPA_REGION: ''})).toContain("region: 'auto'")
+        expect(generateRuntimeConfig({LAMPA_REGION: "x';evil()"})).not.toContain('evil()')
+        expect(generateRuntimeConfig({LAMPA_REGION: "x';evil()"})).toContain("region: 'xevil'")
     })
 
     it('can restore optional runtime features without rebuilding', () => {
@@ -97,7 +116,8 @@ describe('safe startup profile', () => {
             LAMPA_PLAYER_SUSPEND_ON_SCREENSAVER_ENABLED: 'true',
             LAMPA_BUILTIN_ADS_ENABLED: '1',
             LAMPA_SHOTS_ENABLED: 'on',
-            LAMPA_TRAILERS_ENABLED: 'false',
+            LAMPA_SERVICES_PLUGINS_ENABLED: 'true',
+            LAMPA_TRAILERS_ENABLED: 'true',
             LAMPA_SEASONAL_EVENTS_ENABLED: 'true',
             LAMPA_POST_PLAYBACK_REACTIONS_ENABLED: 'true',
             LAMPA_CUB_WATCH_HISTORY_ENABLED: 'false',
@@ -115,7 +135,8 @@ describe('safe startup profile', () => {
         expect(config).toContain('builtinAdsEnabled: true')
         expect(config).toContain('kinopoiskEnabled: true')
         expect(config).toContain('shotsEnabled: true')
-        expect(config).toContain('trailersEnabled: false')
+        expect(config).toContain('servicesPluginsEnabled: true')
+        expect(config).toContain('trailersEnabled: true')
         expect(config).toContain('seasonalEventsEnabled: true')
         expect(config).toContain('postPlaybackReactionsEnabled: true')
         expect(config).toContain('cubWatchHistoryEnabled: false')

@@ -250,7 +250,6 @@ class Extension extends Item {
 
         let url = UtilsOther.fixMirrorLink(UtilsOther.rewriteIfHTTPS(this.data.url || this.data.link))
 
-        this.network.timeout(5000)
         this.network.native(url,(str)=>{
             if(/Lampa\./.test(str)){
                 display('success',200,Lang.translate('extensions_worked'))
@@ -261,7 +260,8 @@ class Extension extends Item {
         },(a,e)=>{
             display('error', a.decode_code || 404,Lang.translate('title_error'))
         },false,{
-            dataType: 'text'
+            dataType: 'text',
+            timeout: 5000
         })
     }
 }

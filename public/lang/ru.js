@@ -922,6 +922,7 @@ export default {
     time_reset: 'Сбросить тайм-код',
 
     settings_clear_cache: 'Кеш и данные очищены',
+    settings_clear_cache_fail: 'Кеш очищен не полностью',
     settings_clear_cache_only: 'Кеш очищен',
     settings_user_links: 'Пользовательская ссылка',
     settings_for_local: 'Для локального TorrServer',

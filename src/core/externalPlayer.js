@@ -15,10 +15,27 @@ const PLAYER_TYPES = {
     MPV: 'mpv'
 }
 
+/**
+ * Аудит 2027-01 3.6b: пароль VLC по умолчанию — случайный, генерируется заново
+ * на каждый запуск плеера. Статический '123456' подошёл бы любому локальному
+ * процессу/странице с доступом к HTTP-интерфейсу. Явно переданный
+ * options.password не затрагивается (деструктуризация читает дефолт один раз).
+ * shortcut: Math.random-фолбэк только для движков без crypto (в Electron/Chromium
+ * getRandomValues есть); заменить на require('crypto').randomBytes, если появится
+ * desktop-оболочка без Web Crypto.
+ */
+function randomVlcPassword() {
+    try {
+        return Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('')
+    } catch (e) {
+        return Math.random().toString(36).slice(2)
+    }
+}
+
 const DEFAULT_PLAYER_CONFIG = {
     [PLAYER_TYPES.VLC]: {
         port: 3999,
-        password: '123456',
+        get password(){ return randomVlcPassword() },
         fullscreen: true
     },
     [PLAYER_TYPES.MPC_HC]: {
@@ -642,6 +659,8 @@ function openPlayer(url, data, options = {}) {
             currentPlayerProcess = null
         }
 
+        // Аудит 2027-01 3.6a: только 'close' — Node всегда шлёт 'exit' перед 'close',
+        // вторая подписка на 'exit' гоняла handleProcessClose дважды на процесс
         currentPlayerProcess.on('close', handleProcessClose)
 
         currentPlayerProcess.on('error', (error) => {
@@ -651,8 +670,6 @@ function openPlayer(url, data, options = {}) {
             }
             handleProcessClose(null, 'error')
         })
-
-        currentPlayerProcess.on('exit', handleProcessClose)
 
     } else {
         Noty.show(Lang.translate('player_not_found') + ': ' + playerPath)

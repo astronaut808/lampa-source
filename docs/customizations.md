@@ -25,7 +25,8 @@
 | `LAMPA_CUB_ACHIEVEMENTS_ENABLED` | `false` | Достижения CUB, включая отправку событий плеера и досмотров. Требует отдельного согласия: оба флага, этот и `LAMPA_CUB_TELEMETRY_ENABLED`, должны быть `true`. Выключение не отключает синхронизацию истории. |
 | `LAMPA_BUILTIN_ADS_ENABLED` | `false` | Встроенный рекламный lifecycle, preroll и `personal.lampa` |
 | `LAMPA_SHOTS_ENABLED` | `false` | Автоматическая загрузка встроенного плагина Shots |
-| `LAMPA_TRAILERS_ENABLED` | `true` | `false` убирает встроенную кнопку трейлеров и запросы видео из карточки TMDB/CUB. Не меняет YouTube API, источники просмотра или отдельные подборки трейлеров. |
+| `LAMPA_SERVICES_PLUGINS_ENABLED` | `false` | Автозагрузка удалённых плагинов-сервисов CUB (`/plugin/sport`, `/plugin/tsarea`) в `src/services/libs.js` на старте |
+| `LAMPA_TRAILERS_ENABLED` | `false` | `true` возвращает встроенную кнопку трейлеров и запросы видео из карточки TMDB/CUB. Веб-движок YouTube из сборки удалён: запуск трейлера работает только через Android-intent (`player_launch_trailers=youtube`), остальные случаи падают как неизвестный url |
 | `LAMPA_PLAYBACK_METRICS_ENABLED` | `true` | Локальная диагностика воспроизведения |
 | `LAMPA_CARD_METRICS_ENABLED` | `true` | Локальная диагностика открытия карточек |
 | `LAMPA_NETWORK_METRICS_ENABLED` | `true` | Пассивная диагностика запросов сетевого слоя Lampa |
@@ -40,6 +41,7 @@
 | `LAMPA_CUB_WATCH_HISTORY_ENABLED` | `true` | `false` отключает синхронизацию истории просмотров с CUB |
 | `LAMPA_PROGRESSIVE_CARD_ENABLED` | `true` | Прогрессивная отрисовка карточки: догрузка секций после первого рендера (`src/core/api/sources/tmdb.js`) |
 | `LAMPA_FAST_STARTUP_ENABLED` | `true` | Ускоренный старт без искусственных задержек (`src/app.js`) |
+| `LAMPA_REGION` | `auto` | Фиксированный код страны вместо гео-запроса к `geo.<cub_domain>` (`src/core/vpn.js`): значение вроде `fi` используется как есть (без сети и кэша; `ru`/`by` так же запускают TMDB Proxy). `auto` — геолокация по IP; значения «выключено» нет — либо `auto`, либо явный код |
 
 Флаги не должны менять авторизацию CUB, синхронизацию аккаунта, загрузку пользовательских плагинов, HLS/DASH или внешние источники воспроизведения.
 

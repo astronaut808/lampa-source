@@ -178,7 +178,6 @@ function videocdn(component, _object){
      * @param {Arrays} results 
      */
     function extractData(results){
-        network.timeout(20000)
 
         let movie = results.slice(0,1)[0]
 
@@ -240,7 +239,7 @@ function videocdn(component, _object){
                 get_links_wait = false
 
                 component.render().find('.broadcast__scan').remove()
-            },false,{dataType: 'text'})
+            },false,{ timeout: 20000,dataType: 'text'})
         }
     }
 

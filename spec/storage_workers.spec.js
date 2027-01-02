@@ -1,6 +1,6 @@
 import {expect, test, vi, beforeEach, afterEach} from 'vitest'
 
-let h = vi.hoisted(()=>({store: {}, follow: {}, socket: {}, sent: [], answer: null, list: null, permit: {}, account: {}}))
+let h = vi.hoisted(()=>({store: {}, follow: {}, socket: {}, sent: [], answer: null, list: null, permit: {}, account: {}, bus: {}}))
 
 vi.mock('../src/core/storage/storage', ()=>{
     let get = (name, empty)=>JSON.parse(h.store[name] || empty || '""')
@@ -10,7 +10,30 @@ vi.mock('../src/core/storage/storage', ()=>{
         get,
         value: (name)=>h.store[name] || '',
         erase: (name)=>{ delete h.store[name] },
-        cache: (name, max, empty)=>get(name, JSON.stringify(empty)),
+        // как реальный cache() (storage.js:370): при длине > limit подрезает и перезаписывает локальное значение
+        cache: (name, max, empty)=>{
+            let result = get(name, JSON.stringify(empty))
+            let set_it = ()=>{
+                h.store[name] = JSON.stringify(result)
+
+                if(h.follow.change) h.follow.change({name, value: result})
+            }
+
+            if(result && !Array.isArray(result) && typeof result == 'object'){
+                let keys = Object.keys(result)
+
+                if(keys.length > max){
+                    keys.slice(0, keys.length - max).forEach(k=>delete result[k])
+                    set_it()
+                }
+            }
+            else if(Array.isArray(result) && result.length > max){
+                result = result.slice(result.length - max)
+                set_it()
+            }
+
+            return result
+        },
         set: (name, value, nolisten)=>{
             h.store[name] = JSON.stringify(value)
 
@@ -70,11 +93,12 @@ let added = ()=>h.sent.filter(a=>!a.remove).map(a=>a.value)
 beforeEach(()=>{
     vi.useFakeTimers()
 
-    global.Lampa = {Listener: {send: ()=>{}}}
+    global.Lampa = {Listener: {send: ()=>{}, follow: (name, fn)=>{ h.bus[name] = fn }}}
 
     h.store  = {}
     h.sent   = []
     h.follow = {}
+    h.bus    = {}
     h.answer = null
 
     login(1)
@@ -290,4 +314,88 @@ test('пустое значение не роняет отправку и не �
     expect(()=>vi.advanceTimersByTime(2000)).not.toThrow()
     expect(h.sent.map(a=>a.id)).toEqual(['b'])
     expect(()=>worker.remove(undefined)).not.toThrow()
+})
+
+// 3.5: cloud-очередь выбросила изменения поля — попросили полный список, worker его досылает
+test('resync после переполнения очереди: весь список уходит на сервер заново', ()=>{
+    start([])
+    h.answer([])
+
+    ;['1', '2', '3'].forEach(mark)
+    vi.advanceTimersByTime(3000)
+    expect(added()).toEqual(['1', '2', '3'])
+
+    h.sent = []
+
+    // чужой профиль — игнор
+    h.bus.worker_storage({type: 'resync', name: 'view', profile: 2})
+    vi.advanceTimersByTime(3000)
+    expect(h.sent).toEqual([])
+
+    h.bus.worker_storage({type: 'resync', name: 'view', profile: 1})
+    vi.advanceTimersByTime(5000)
+
+    expect(added()).toEqual(['1', '2', '3'])
+})
+
+// Внешнее ревью 2027-01: resync читал снимок через cache(), а тот при длине > limit
+// подрезал и перезаписывал локальный список (set внутри) — пользователь терял хвост данных
+test('resync: поле длиннее limit — локальное значение не подрезано и set по нему не дёргается', ()=>{
+    start([])
+    h.answer([])
+
+    ;['1', '2', '3'].forEach(mark)
+
+    worker.limit = 2
+    h.sent = []
+
+    let set = vi.spyOn(Storage, 'set')
+
+    h.bus.worker_storage({type: 'resync', name: 'view', profile: 1})
+    vi.advanceTimersByTime(5000)
+
+    expect(view()).toEqual(['1', '2', '3'])
+    expect(set.mock.calls.filter(c=>c[0] == 'view')).toEqual([])
+    expect(added()).toEqual(['1', '2', '3'])
+
+    set.mockRestore()
+})
+
+// Внешнее ревью 2027-01: переполнение cloud-очеречи помечает то же поле при каждом успешном
+// флаше — без кулдауна resync штормит полными списками до дренажа всего поля.
+// Запрос в окне кулдауна не теряется (cloud.resync уже снял dirty-флаг), а откладывается
+// до конца окна; повторные события не плодят таймеры — один pending на worker.
+test('resync: повторный запрос в кулдауне откладывается до конца окна, а не теряется', ()=>{
+    start([])
+    h.answer([])
+
+    ;['1', '2', '3'].forEach(mark)
+    vi.advanceTimersByTime(3000)
+
+    let resync = (profile)=>h.bus.worker_storage({type: 'resync', name: 'view', profile})
+    let saves = vi.spyOn(worker, 'save')
+
+    resync(1)
+    resync(1)
+    resync(1) // внутри окна — только один pending-таймер
+
+    expect(saves).toHaveBeenCalledTimes(1)
+    expect(worker.resync_timer).toBeTruthy()
+
+    vi.advanceTimersByTime(30 * 1000)
+    expect(saves).toHaveBeenCalledTimes(1) // ещё не время, save не дергается
+
+    vi.advanceTimersByTime(31 * 1000)
+
+    expect(saves).toHaveBeenCalledTimes(2) // ровно один отложенный запуск по концу кулдауна
+    expect(worker.resync_timer).toBeFalsy()
+
+    vi.advanceTimersByTime(61 * 1000) // отложенный запуск обновил кулдаун — ждём его конец
+    h.sent = []                       // после обнуления — флущимся в чистый лог
+    resync(1) // кулдаун истёк — немедленный запуск (старое поведение)
+
+    expect(saves).toHaveBeenCalledTimes(3)
+    vi.advanceTimersByTime(5000)
+
+    expect(added()).toEqual(['1', '2', '3'])
 })

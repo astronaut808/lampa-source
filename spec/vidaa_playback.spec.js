@@ -16,7 +16,7 @@ function setup({enabled=true,ua='Hisense VIDAA',mode='priority',buffer=true,reco
         static Events={ERROR:'error',MANIFEST_PARSED:'parsed',MANIFEST_LOADED:'loaded',MEDIA_ATTACHED:'attached',FRAG_LOADED:'fragment',
             LEVEL_SWITCHED:'switch',SUBTITLE_TRACKS_UPDATED:'tracks',CUES_PARSED:'cues'}
         static ErrorTypes={NETWORK_ERROR:'network',MEDIA_ERROR:'media'}
-        static ErrorDetails={MANIFEST_LOAD_ERROR:'manifest',MANIFEST_LOAD_TIMEOUT:'timeout',MANIFEST_PARSING_ERROR:'parse'}
+        static ErrorDetails={MANIFEST_LOAD_ERROR:'manifestLoadError',MANIFEST_LOAD_TIMEOUT:'manifestLoadTimeOut',MANIFEST_PARSING_ERROR:'manifestParsingError',MANIFEST_INCOMPATIBLE_CODECS_ERROR:'manifestIncompatibleCodecsError'}
         static isSupported=()=>true
         constructor(config){
             instance=this
@@ -40,6 +40,7 @@ function setup({enabled=true,ua='Hisense VIDAA',mode='priority',buffer=true,reco
         startLoad=vi.fn()
         stopLoad=vi.fn()
         loadSource=vi.fn()
+        recoverMediaError=vi.fn()
         destroy=vi.fn()
     }
     const deps={CustomConfig,Storage,document,Hls,sample,detectIssue,Utils:{hash:value=>value,secondsToTimeHuman:v=>v + 's'},
@@ -76,8 +77,19 @@ describe('VIDAA HLS profile',()=>{
         expect(hls.config.maxBufferLength).toBeUndefined()
         expect(hls.config.autoStartLoad).toBeUndefined()
         hls.emit('parsed')
-        expect(hls.manualLevel).toBe(0)
+        expect(hls.startLevel).toBe(0)
+        expect(hls.manualLevel).toBe(-1)
         expect(vi.getTimerCount()).toBe(0)
+    })
+    it('vanilla follows the panel quality label but shows AUTO while ABR is free',()=>{
+        const {hls,callbacks}=setup({enabled:false})
+        hls.emit('switch',{level:0})
+        expect(callbacks.levels).toHaveBeenCalledOnce()
+        expect(callbacks.levels.mock.calls[0][1]).toBe('AUTO')
+        expect(callbacks.levels.mock.calls[0][0][0].selected).toBe(true)
+        const active=setup()
+        active.hls.emit('switch',{level:1})
+        expect(active.callbacks.levels).not.toHaveBeenCalled()
     })
     it('starts at 2160p without locking ABR and remembers only manual selections',()=>{
         const {hls,stream}=setup()
@@ -189,11 +201,30 @@ describe('VIDAA HLS profile',()=>{
 })
 
 describe('bounded recovery',()=>{
+    it('leaves a fatal playlist-parse error to the delimiter fallback, not to a monitor retry',()=>{
+        const {hls,callbacks}=setup({recovery:true})
+        hls.emit('error',{type:'network',details:'manifestParsingError',fatal:true,reason:'no EXTM3U delimiter'})
+        vi.advanceTimersByTime(1)
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        expect(hls.loadSource).toHaveBeenCalledOnce()
+        expect(callbacks.diagnostic).not.toHaveBeenCalledWith({kind:'recovery',reason:'network'})
+        expect(callbacks.load).toHaveBeenCalledWith(url)
+        expect(callbacks.error).not.toHaveBeenCalled()
+    })
+    it('fails a fatal incompatible-codecs error straight through, without a decoder reattach',()=>{
+        const {hls,callbacks}=setup({recovery:true})
+        hls.emit('error',{type:'media',details:'manifestIncompatibleCodecsError',fatal:true})
+        vi.advanceTimersByTime(1)
+        expect(callbacks.reattach).not.toHaveBeenCalled()
+        expect(hls.stopLoad).not.toHaveBeenCalled()
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        expect(callbacks.error).toHaveBeenCalledWith('details [manifestIncompatibleCodecsError] fatal [true]',true)
+    })
     it('retries the manifest once, even before first playback',()=>{
         const {hls,video,callbacks}=setup({recovery:true})
         video.currentTime=0
         video.paused=true
-        const failure={type:'network',details:'manifest',fatal:true}
+        const failure={type:'network',details:'manifestLoadError',fatal:true}
         hls.emit('error',failure)
         vi.advanceTimersByTime(1)
         expect(hls.loadSource).toHaveBeenCalledTimes(2)
@@ -239,7 +270,7 @@ describe('bounded recovery',()=>{
     })
     it('does not swallow a fatal failure when a retry becomes impossible',()=>{
         const {hls,document,callbacks}=setup({recovery:true})
-        hls.emit('error',{type:'network',details:'manifest',fatal:true})
+        hls.emit('error',{type:'network',details:'manifestLoadError',fatal:true})
         document.hidden=true
         vi.advanceTimersByTime(16000)
         expect(callbacks.error).toHaveBeenCalledOnce()
@@ -313,7 +344,7 @@ describe('bounded recovery',()=>{
     })
     it.each([0,1])('does not autoplay after pause during manifest retry at %d ms',delay=>{
         const {hls,stream,callbacks}=setup({recovery:true})
-        hls.emit('error',{type:'network',details:'manifest',fatal:true})
+        hls.emit('error',{type:'network',details:'manifestLoadError',fatal:true})
         if(delay) vi.advanceTimersByTime(delay)
         stream.pauseRecovery()
         vi.advanceTimersByTime(1)
@@ -401,5 +432,151 @@ describe('bounded recovery',()=>{
         hls.emit('attached')
         expect(hls.startLoad).not.toHaveBeenCalled()
         expect(vi.getTimerCount()).toBe(0)
+    })
+})
+
+describe('vanilla recovery quota',()=>{
+    it('recovers a fatal media error once before failing over',()=>{
+        const {hls,callbacks}=setup({enabled:false})
+        hls.emit('error',{type:'media',details:'fragDecode',fatal:true})
+        expect(hls.recoverMediaError).toHaveBeenCalledOnce()
+        expect(callbacks.error).not.toHaveBeenCalled()
+        expect(callbacks.diagnostic).toHaveBeenCalledWith({kind:'recovery',reason:'media'})
+        hls.emit('error',{type:'media',details:'fragDecode',fatal:true})
+        expect(hls.recoverMediaError).toHaveBeenCalledOnce()
+        expect(callbacks.error).toHaveBeenCalledWith('details [fragDecode] fatal [true]',true)
+    })
+    it('restarts a fatal network error once at the current position',()=>{
+        const {hls,callbacks}=setup({enabled:false})
+        hls.emit('error',{type:'network',details:'fragLoad',fatal:true})
+        expect(hls.startLoad).toHaveBeenCalledWith(42)
+        expect(callbacks.diagnostic).toHaveBeenCalledWith({kind:'recovery',reason:'network'})
+        hls.emit('error',{type:'network',details:'fragLoad',fatal:true})
+        expect(hls.startLoad).toHaveBeenCalledOnce()
+        expect(callbacks.error).toHaveBeenCalledWith('details [fragLoad] fatal [true]',true)
+    })
+    it('keeps separate quotas per error type',()=>{
+        const {hls,callbacks}=setup({enabled:false})
+        hls.emit('error',{type:'media',details:'fragDecode',fatal:true})
+        hls.emit('error',{type:'network',details:'fragLoad',fatal:true})
+        expect(hls.recoverMediaError).toHaveBeenCalledOnce()
+        expect(hls.startLoad).toHaveBeenCalledWith(42)
+        expect(callbacks.error).not.toHaveBeenCalled()
+    })
+    it('leaves manifest load failures to the internal retry and parse errors to their special case',()=>{
+        const {hls,callbacks}=setup({enabled:false})
+        hls.emit('error',{type:'network',details:'manifestLoadError',fatal:true})
+        hls.emit('error',{type:'network',details:'manifestLoadTimeOut',fatal:true})
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        expect(callbacks.error).toHaveBeenCalledTimes(2)
+        hls.emit('error',{type:'network',details:'manifestParsingError',fatal:true})
+        expect(hls.recoverMediaError).not.toHaveBeenCalled()
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        hls.emit('error',{type:'network',details:'manifestParsingError',fatal:true,reason:'no EXTM3U delimiter'})
+        expect(callbacks.load).toHaveBeenCalledWith(url)
+        expect(hls.startLoad).not.toHaveBeenCalled()
+        hls.emit('error',{type:'media',details:'manifestIncompatibleCodecsError',fatal:true})
+        expect(hls.recoverMediaError).not.toHaveBeenCalled()
+        expect(callbacks.error).toHaveBeenCalledTimes(4)
+        hls.emit('error',{type:'media',details:'fragDecodeError',fatal:true})
+        expect(hls.recoverMediaError).toHaveBeenCalledOnce()
+    })
+    it('ignores non-fatal errors and stale sources',()=>{
+        const {hls,callbacks}=setup({enabled:false})
+        hls.emit('error',{type:'media',details:'fragDecode',fatal:false})
+        expect(hls.recoverMediaError).not.toHaveBeenCalled()
+        expect(callbacks.error).toHaveBeenCalledWith('details [fragDecode] fatal [false]',false)
+        callbacks.error.mockClear()
+        callbacks.current.mockReturnValue(false)
+        hls.emit('error',{type:'media',details:'fragDecode',fatal:true})
+        expect(hls.recoverMediaError).not.toHaveBeenCalled()
+        expect(callbacks.error).not.toHaveBeenCalled()
+    })
+    it('restarts a frozen decoder once without a monitor even under a vidaa profile',()=>{
+        const {hls,callbacks}=setup({recovery:false})
+        hls.emit('error',{type:'media',details:'fragDecode',fatal:true})
+        expect(hls.recoverMediaError).toHaveBeenCalledOnce()
+        expect(callbacks.error).not.toHaveBeenCalled()
+    })
+})
+
+describe('vanilla program reuse',()=>{
+    it('saves the manual panel pick instead of the ABR-active level',()=>{
+        const {hls,stream}=setup({enabled:false})
+        hls.emit('parsed')
+        expect(stream.currentLevel()).toBe(-1)
+        const built=stream.buildLevels()
+        expect(stream.currentLevel()).toBe(-1)
+        expect(built.levels[0].title).toBe('AUTO')
+        expect(built.levels[2].quality).toBe('2160p')
+        built.levels[2].enabled=true
+        expect(hls.manualLevel).toBe(1)
+        expect(stream.currentLevel()).toBe(1)
+    })
+    it('rebuilds levels on repeated level switches without redefining panel setters',()=>{
+        const {hls,stream,callbacks}=setup({enabled:false})
+        expect(()=>hls.emit('switch',{level:0})).not.toThrow()
+        expect(()=>hls.emit('switch',{level:2})).not.toThrow()
+        expect(()=>stream.buildLevels()).not.toThrow()
+        expect(callbacks.levels).toHaveBeenCalledTimes(2)
+        // Внешнее ревью 2027-01: список теперь [AUTO, ...уровни] — сами объекты уровней не копируются
+        expect(callbacks.levels.mock.calls[1][0]).toHaveLength(4)
+        expect(callbacks.levels.mock.calls[1][0][1]).toBe(hls.levels[0])
+    })
+    // Внешнее ревью 2027-01: ручной выбор качества в vanilla вешал уровень без возврата к авто
+    it('gives vanilla an AUTO row to undo a manual pin',()=>{
+        const {hls,stream}=setup({enabled:false})
+        hls.emit('parsed')
+        let built=stream.buildLevels()
+        expect(built.levels[0].title).toBe('AUTO')
+        expect(built.levels[0].selected).toBe(true)
+        expect(built.current).toBe('AUTO')
+        expect(built.levels.slice(1).every(l=>!l.selected)).toBe(true)
+        built.levels[1].enabled=true
+        expect(hls.manualLevel).toBe(0)
+        built=stream.buildLevels()
+        expect(built.levels[0].selected).toBe(false)
+        expect(built.current).toBe('1080p')
+        built.levels[0].enabled=true
+        expect(hls.manualLevel).toBe(-1)
+        expect(stream.currentLevel()).toBe(-1)
+        built=stream.buildLevels()
+        expect(built.current).toBe('AUTO')
+        expect(built.levels[0].selected).toBe(true)
+        expect(built.levels.slice(1).every(l=>!l.selected)).toBe(true)
+    })
+})
+
+describe('parser manifest config',()=>{
+    it('passes the manifest timeout and retry cap under the keys this hls build actually reads',()=>{
+        const {hls}=setup({enabled:false,data:{hls_manifest_timeout:60000,hls_retry_timeout:15000}})
+        expect(hls.config.manifestLoadTimeout).toBeUndefined()
+        expect(hls.config.manifestLoadMaxRetryTimeout).toBeUndefined()
+        const policy=hls.config.manifestLoadPolicy.default
+        expect(policy).toMatchObject({maxTimeToFirstByteMs:60000,maxLoadTimeMs:60000})
+        expect(policy.timeoutRetry).toMatchObject({maxNumRetry:2,retryDelayMs:0,maxRetryDelayMs:0})
+        expect(policy.errorRetry).toMatchObject({maxNumRetry:1,retryDelayMs:1e3,maxRetryDelayMs:15000})
+    })
+})
+describe('native parser quality',()=>{
+    it('skips the duplicate manifest parse when playdata already lists qualities',()=>{
+        const {hls,choice,callbacks}=setup({enabled:false,data:{hls_type:'native',quality:{'1080p':url+'?q=1080','720p':url+'?q=720'}}})
+        expect(choice.use_program).toBe(false)
+        expect(hls).toBeUndefined()
+        expect(callbacks.load).toHaveBeenCalledWith(url)
+        expect(callbacks.levels).not.toHaveBeenCalled()
+    })
+    it('still parses with a fixed profile so it can pin the start level url',()=>{
+        const {hls,callbacks}=setup({engine:'native',mode:'fixed',data:{quality:{'1080p':url+'?q=1080','720p':url+'?q=720'}}})
+        expect(hls.loadSource).toHaveBeenCalledWith(url)
+        expect(callbacks.load).not.toHaveBeenCalled()
+    })
+    it('parses anyway for an empty quality map — the panel needs the manifest list',()=>{
+        for(const quality of [{},[]]){
+            const {hls,choice,callbacks}=setup({enabled:false,data:{hls_type:'native',quality}})
+            expect(choice.use_program).toBe(false)
+            expect(hls.loadSource).toHaveBeenCalledWith(url)
+            expect(callbacks.load).not.toHaveBeenCalled()
+        }
     })
 })

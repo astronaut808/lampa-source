@@ -1,14 +1,13 @@
 import Subscribe from '../../../utils/subscribe'
 
 function AVPlay(call_video) {
-    let avplay, plugin, stream_url, loaded, current_time, offset_time
+    let avplay, plugin, stream_url, loaded, current_time
     let object = $('<object class="player-video_video"  style="visibility:hidden;"></object>')
     let video = object[0]
     let listener = Subscribe()
     let change_scale_later
     let change_speed_later
     let canGetVideoResolution = false;
-    let isHls = false;
 
     /**
      * Установить урл
@@ -17,11 +16,9 @@ function AVPlay(call_video) {
         set: function (url) {
             if (url) {
                 if (url.toLowerCase().indexOf(".m3u8") != -1 && url.toUpperCase().indexOf("|COMPONENT=HLS") == -1) {
-                    isHls = true;
                     url += "|COMPONENT=HLS";
                 }
                 else if (url.toLowerCase().indexOf(".mpd") != -1 && url.toUpperCase().indexOf("|COMPONENT=HAS") == -1) {
-                    isHls = true;
                     url += "|COMPONENT=HAS";
                 }               
                 stream_url = url
@@ -187,15 +184,15 @@ function AVPlay(call_video) {
         if (lang[num] != undefined) {
             str = lang[num];
         } else {
+            // Аудит 2027-01 3.11: были substring(2,2)/substring(4,2) — 2 и 3-й байт терялись
             let nHex = num.toString(16);
-            let sHex1 = "0x" + nHex.substring(0, 2);
-            let sHex2 = "0x" + nHex.substring(2, 2);
-            let sHex3 = "0x" + nHex.substring(4, 2);
-            let str1 = String.fromCharCode(sHex1);
-            let str2 = String.fromCharCode(sHex2);
-            let str3 = String.fromCharCode(sHex3);
-            str = str1 + str2 + str3;
-            if (str === "\0\0\0") {
+            let str1 = String.fromCharCode(parseInt(nHex.substring(0, 2), 16));
+            let str2 = String.fromCharCode(parseInt(nHex.substring(2, 4), 16));
+            let str3 = String.fromCharCode(parseInt(nHex.substring(4, 6), 16));
+            // Внешнее ревью 2027-01: у 2-буквенных кодов 3-й байт пустой → fromCharCode(NaN)='\0';
+            // хвост срезаем здесь, проверка "\0\0\0" его пропускала
+            str = (str1 + str2 + str3).replace(/\0/g, '');
+            if (str === "") {
                 str = "Неизвестный";
             }
         }
@@ -373,6 +370,8 @@ function AVPlay(call_video) {
                         listener.send('error', { error: '[orsay native player: CUSTOM_ERROR]' })
                         break;
                 }
+                // Аудит 2027-01 3.11: без break RENDER_ERROR проваливался в RENDERING_START
+                break;
             // 7 RENDERING_START
             case 7:
                 console.log('Player', 'RENDERING_START');

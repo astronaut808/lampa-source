@@ -170,6 +170,10 @@ function loadBlackList(call){
             call([].concat(res.cub, res.custom))
         }
 
+    // локального файла ./plugins_black_list.json в этой сборке нет — без лишнего 404 на старте;
+    // контракт Status(2) сохраняем немедленным пустым append
+    status.append('custom', [])
+
     _network.silent(Utils.protocol() + Manifest.cub_domain + '/api/plugins/blacklist',(result)=>{
         let list = result.map(a=>a.url)
 
@@ -178,14 +182,6 @@ function loadBlackList(call){
         status.append('cub', list)
     },()=>{
         status.append('cub', Storage.get('plugins_blacklist','[]'))
-    }, false, {
-        timeout: 1000 * 5
-    })
-
-    _network.silent('./plugins_black_list.json',(list)=>{
-        status.append('custom', list)
-    },()=>{
-        status.append('custom', [])
     }, false, {
         timeout: 1000 * 5
     })
@@ -216,15 +212,13 @@ function load(call){
             },2000)
         }
     },(u)=>{
-        if(u.indexOf('modification.js') == -1){
-            console.warn('Extensions','error:', original[u])
+        console.warn('Extensions','error:', original[u])
 
-            errors.push(original[u])
+        errors.push(original[u])
 
-            _noload.push(original[u])
+        _noload.push(original[u])
 
-            createPluginDB(original[u], u)
-        }
+        createPluginDB(original[u], u)
     },(u)=>{
         console.log('Extensions','include:', original[u])
 
@@ -242,8 +236,6 @@ function task(call){
     let status = new Status(2)
     status.onComplite = ({blacklist, plugins})=>{
         let puts = window.lampa_settings.plugins_use ? plugins.filter(plugin=>plugin.status).map(plugin=>plugin.url).concat(Storage.get('plugins','[]').filter(plugin=>plugin.status).map(plugin=>plugin.url)) : []
-
-        puts.push('./plugins/modification.js')
 
         puts = puts.filter((element, index) => {
             return puts.indexOf(element) === index

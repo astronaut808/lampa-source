@@ -16,7 +16,6 @@ import Panel from './panel'
 import Utils from '../../utils/utils'
 import DeviceInput from '../device_input'
 import Orsay from './video/orsay'
-import YouTube from './youtube'
 import TV from './iptv'
 import Controller from '../../core/controller'
 import Player from '../player'
@@ -63,6 +62,22 @@ let restoreOperation = null
 let click_nums = 0
 let click_timer
 let pause_timer
+
+let videosize_sent = null
+
+/**
+ * Аудит 2027-01 ч.2 №9: размеры меняются раз за фильм, а timeupdate тикает ~4/с —
+ * шлём videosize только при изменении. loadeddata зовёт с force (первый кадр нового источника).
+ */
+function send_videosize(force){
+    let size = {width: video.videoWidth, height: video.videoHeight}
+
+    if(!force && videosize_sent && videosize_sent.width == size.width && videosize_sent.height == size.height) return
+
+    videosize_sent = size
+
+    listener.send('videosize', size)
+}
 
 function diagnostic(channel, data){
     if(online && (channel === 'command' || channel === 'media' || data?.kind === 'recovery')) online.smoothness.resetControl()
@@ -145,12 +160,6 @@ function init(){
 
             if(video.resize) video.resize()
         }
-    })
-
-    Tube.register({
-        name: 'YouTube',
-        verify: (src) => src.indexOf('youtube.com') >= 0 || src.indexOf('youtu.be') >= 0,
-        create: YouTube
     })
 
     Segments.listener.follow('skip', (e) => {
@@ -285,7 +294,7 @@ function bind(){
     video.addEventListener('timeupdate', function() {
         if(rewind_position == 0 && !video.rewind && !restoring && !suspended) listener.send('timeupdate', {duration: video.duration, current: video.currentTime})
 
-        listener.send('videosize',{width: video.videoWidth, height: video.videoHeight})
+        send_videosize()
 
         scale()
 
@@ -300,7 +309,7 @@ function bind(){
         if(reattached){
             reattached = false
 
-            listener.send('videosize',{width: video.videoWidth, height: video.videoHeight})
+            send_videosize(true)
 
             scale()
 
@@ -310,7 +319,7 @@ function bind(){
         Segments.adjust(video.duration)
         if(sourcePlayback && sourcePlayback.paused) loader(false)
 
-        listener.send('videosize',{width: video.videoWidth, height: video.videoHeight})
+        send_videosize(true)
         listener.send('loadeddata',{duration: video.duration, current: video.currentTime})
 
         scale()
@@ -703,10 +712,25 @@ function loader(status){
 
     create()
 
-    if(/\.mpd/.test(src) && typeof dashjs !== 'undefined'){
-        diagnostic('engine', {engine: 'dash.js'})
-        if(!current()) return
-        DashStream.create(src, video, { load })
+    if(/\.mpd/.test(src)){
+        const use_dash = ()=>{
+            if(!current()) return
+
+            if(typeof dashjs !== 'undefined'){
+                diagnostic('engine', {engine: 'dash.js'})
+                DashStream.create(src, video, { load })
+            }
+            else{
+                diagnostic('engine', {engine: 'native'})
+                load(src)
+            }
+        }
+
+        // dash.js больше не грузится на старте — первый .mpd запускает ленивую загрузку
+        if(typeof dashjs !== 'undefined') use_dash()
+        else Utils.ensureLib('dash/dash.js', use_dash)
+
+        return
     }
     else if(/\.m3u8/.test(src)){
         if(navigator.userAgent.toLowerCase().indexOf('maple') > -1) src += '|COMPONENT=HLS'
@@ -744,6 +768,7 @@ function loader(status){
                     },
                     error: (msg, fatal) => listener.send('error', {error: msg, fatal, hls: true}),
                     subtitles: (subs) => listener.send('subs', {subs}),
+                    levels: (levels, current) => listener.send('levels', {levels, current}),
                     diagnostic: (data)=>{
                         if(online && data.kind === 'recovery') online.recoveries++
                         diagnostic('hls', data)

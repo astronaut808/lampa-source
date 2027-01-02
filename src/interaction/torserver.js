@@ -99,8 +99,7 @@ function viewed(hash, success, fail){
     })
 
     clear()
-    network.timeout(5000)
-    network.silent(url()+'/viewed', success, fail, data)
+    network.silent(url()+'/viewed', success, fail, data, {timeout: 5000})
 }
 
 function viewedSet(hash, file_index, timecode, success, fail){
@@ -196,13 +195,11 @@ function files(hash, success, fail){
 
     clear()
 
-    network.timeout(2000)
-
     network.silent(url()+'/torrents',(json)=>{
         if(json.file_stats){
             success(json)
         }
-    }, fail, data)
+    }, fail, data, {timeout: 2000})
 }
 
 /**
@@ -212,8 +209,6 @@ function files(hash, success, fail){
  */
 function connected(success, fail){
     clear()
-
-    network.timeout(5000)
 
     network.silent(url()+'/settings',(json)=>{
         if(typeof json.CacheSize == 'undefined'){
@@ -226,7 +221,7 @@ function connected(success, fail){
         gstCheck()
     },(a,c)=>{
         fail(network.errorDecode(a,c))
-    },JSON.stringify({action: 'get'}))
+    },JSON.stringify({action: 'get'}), {timeout: 5000})
 }
 
 /**

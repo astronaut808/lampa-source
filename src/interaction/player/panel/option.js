@@ -10,6 +10,7 @@ let tracks    = []
 let subs      = []
 let flows     = false
 let qualities  = false
+let qualities_hls = false
 let translates = {}
 
 function normalName(name){
@@ -288,7 +289,7 @@ function setTracks(tr){
 
     tracks = tr
 
-    Html.elem('tracks').toggleClass('hide', false)
+    Html.elem('tracks').toggleClass('hide', !tracks.length)
 }
 
 /**
@@ -297,9 +298,9 @@ function setTracks(tr){
  * @param {String} current 
  */
 function setLevels(levels, current){
-    if(qualities && Object.keys(qualities).length) return
-
+    if(qualities && !qualities_hls && Object.keys(qualities).length) return
     qualities = levels
+    qualities_hls = true
 
     Html.elem('quality').text(Utils.qualityToText(current))
 }
@@ -314,6 +315,7 @@ function setQualities(qs, url){
         Html.elem('quality').toggleClass('hide', false)
 
         qualities = qs
+        qualities_hls = false
 
         for(let i in qs){
             let qa = qs[i]
@@ -366,6 +368,7 @@ function destroy(){
     tracks    = []
     subs      = []
     qualities  = false
+    qualities_hls = false
     flows     = false
     translates = {}
 

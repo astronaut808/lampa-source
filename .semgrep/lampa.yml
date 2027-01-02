@@ -1,0 +1,46 @@
+# Машинное выражение раздела «Нельзя» из AGENTS.md. Расширять точечно:
+# одно правило = один запрет. ERROR = жёсткая политика репозитория,
+# WARNING = informational (навести перед мержем, не блокирует).
+rules:
+  - id: lampa-no-youtube-api
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      YouTube-движок удалён намеренно (коммит 12edd9a7); внешние моды,
+      читающие window.YT, не поддерживаются. Не возвращать
+      youtube.com/iframe_api и onYouTubeIframeAPIReady.
+    paths:
+      include:
+        - public/index.html
+        - index/**/*.html
+        - src/**
+    pattern-regex: 'youtube\.com/iframe_api|onYouTubeIframeAPIReady'
+
+  # WARNING: legacy-шаблоны index/ могут содержать исторические http://-URL;
+  # новый код так делать нельзя (mixed content ломает загрузку на https-хостинге).
+  - id: lampa-no-plain-http-script
+    languages: [generic]
+    severity: WARNING
+    message: >-
+      Скрипт грузится по plaintext http:// — mixed content. Вендоры — по
+      https:// или локально (см. AGENTS.md, секция «Нельзя»).
+    paths:
+      include:
+        - public/**/*.html
+        - index/**/*.html
+    pattern-regex: '<script[^>]+src="http://'
+
+  # ERROR: стартовый загрузчик libs.js не имеет права тянуть dash/qrcode —
+  # эти вендоры подключаются только лениво через Utils.ensureLib.
+  # Ленивые вызовы в других файлах легальны, поэтому scope — только libs.js.
+  - id: lampa-no-eager-extra-vendors
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      vender/dash и vender/qrcode не должны упоминаться в src/services/libs.js:
+      на старте грузится только hls.js, остальные вендоры — лениво через
+      Utils.ensureLib (cooldown 5 мин).
+    paths:
+      include:
+        - src/services/libs.js
+    pattern-regex: 'vender/(dash|qrcode)/'

@@ -91,9 +91,11 @@ function task(next){
                 if((committedRevisions[data.key] || 0) > started) return
                 reserve[data.key] = data.value
                 if(own(pending, data.key) || own(removed, data.key)) return
-                // Значение в localStorage новее, значит запись в резерве устарела
-                if(window.localStorage.getItem(data.key) === null) reserve[data.key] = data.value
-                else removeReserve(data.key)
+                // Совпадение с LS-зеркалом — запись остаётся главной копией.
+                // Расхождение: в прошлый раз IndexedDB не записалась, localStorage новее — убираем устаревшую запись
+                let mirror = window.localStorage.getItem(data.key)
+
+                if(mirror !== null && mirror !== String(data.value)) removeReserve(data.key)
             })
         }
 
@@ -179,7 +181,8 @@ function writeReserve(name, write){
     }).catch(e=>{
         if(pending[name] === operation){
             delete pending[name]
-            delete readed[name]
+            // память верна только если зеркало реально хранит ЭТУ запись, а не прежнюю
+            if(window.localStorage.getItem(name) !== String(operation.value)) delete readed[name]
         }
         console.log('Storage', 'Cache error:', e.message, e.stack, e)
 
@@ -262,7 +265,7 @@ function value(name,empty){
 }
 
 /**
- * Установить значение переменной в оператвную память и localStorage
+ * Установить значение переменной в оперативную память, IndexedDB и localStorage-зеркалом
  * @doc
  * @name set
  * @alias Storage
@@ -291,20 +294,24 @@ function set(name, value, nolisten, callerror){
         return
     }
 
+    // IndexedDB — основной store, localStorage — синхронное зеркало (аудит 2027-01, ч.1 №3).
+    // shortcut: до открытия Cache.db put отваливается и значение живёт только в LS-зеркале до ближайшей перезаписи ключа
+    let saved = writeReserve(name, write)
+
     try{
         window.localStorage.setItem(name, write)
         changed(name)
         localRevisions[name] = revisions[name]
-
-        if(reserved(name)) removeReserve(name)
     }
     catch(e){
+        // зеркало не влезло — не страшно: значение уже в IndexedDB, устаревшую LS-копию уберёт коммит writeReserve
         if(isQuotaError(e)){
             console.log('Storage', 'QuotaExceededError:', name, value)
 
-            writeReserve(name, write)
-
-            if(callerror) callerror(e)
+            // вызывающий (timeline) узнаёт только о двойном отказе — иначе значение уже в безопасности
+            saved.then((ok)=>{
+                if(!ok && callerror) callerror(e)
+            })
         }
     }
     
@@ -453,9 +460,48 @@ function clear(full){
         committedRevisions = {}
         early = {}
 
-        Cache.clearTable('storage').catch(e=>{
-            console.log('Storage', 'Cache error:', e.message, e.stack, e)
-        })
+        // внешнее ревью 2027-01: reload ждёт зачистки резерва — слепой 3-сек таймер при отказе
+        // IDB воскресал данные из строк (LS уже вычищен, зеркало null -> резерв становится основным)
+        let reloaded = false
+        let reload = ()=>{
+            if(reloaded) return
+
+            reloaded = true
+
+            window.location.reload()
+        }
+
+        // shortcut: страховка 10s при незавершающемся clearTable делает reload по-старому и может
+        // вернуть данные с зависших WebView; апгрейд — персистентный флаг очистки
+        let safety = setTimeout(reload, 10000)
+        let attempts = 0
+
+        let try_clear = ()=>{
+            attempts++
+
+            Cache.clearTable('storage').then(()=>{
+                clearTimeout(safety)
+
+                setTimeout(reload, 3000)
+            },(e)=>{
+                console.log('Storage', 'Cache error:', e.message, e.stack, e)
+
+                if(attempts < 2){
+                    try_clear()
+
+                    return
+                }
+
+                clearTimeout(safety)
+
+                // reload всё равно: иначе UI вечно висит на «очищенных» настройках; предупреждаем, что кеш зачищен не полностью
+                Noty.show(Lang.translate('settings_clear_cache_fail'))
+
+                setTimeout(reload, 3000)
+            })
+        }
+
+        try_clear()
     } 
     else{
         Noty.show(Lang.translate('settings_clear_cache_only'))
@@ -484,11 +530,11 @@ function clear(full){
 
             if(reserved(a)) removeReserve(a)
         })
-    }
 
-    setTimeout(()=>{
-        window.location.reload()
-    },3000)
+        setTimeout(()=>{
+            window.location.reload()
+        },3000)
+    }
 }
 
 /**
@@ -508,7 +554,7 @@ function keys(){
 }
 
 /**
- * Восстановить значение из бэкапа, если не влезает в localStorage, то записать в резерв
+ * Восстановить значение из бэкапа: IndexedDB основной записью, localStorage синхронным зеркалом
  * @doc
  * @name restore
  * @alias Storage
@@ -519,22 +565,22 @@ function keys(){
 
 function restore(name, value){
     let write = value + ''
+    let saved = writeReserve(name, write)
+    let ls_ok = false
 
     try{
         window.localStorage.setItem(name, write)
         changed(name)
         localRevisions[name] = revisions[name]
-        delete readed[name]
-
-        if(reserved(name)) removeReserve(name)
-
-        return Promise.resolve(true)
+        ls_ok = true
     }
-    catch(e){
-        if(!isQuotaError(e)) return Promise.resolve(false)
-        delete readed[name]
-        return writeReserve(name, write)
-    }
+    catch(e){}
+
+    delete readed[name]
+
+    // LS-зеркало живо, а IDB лёг: значение переживёт рестарт (сверка task()), считаем успехом;
+    // синхронная ветка LS гарантированно исполняется раньше резолва saved
+    return saved.then(ok => ok || ls_ok)
 }
 
 /**
@@ -555,7 +601,7 @@ function erase(name){
 }
 
 /**
- * Получить размер данных в localStorage
+ * Оценить свободное место (байты): navigator.storage.estimate, без неё — квота localStorage минус занятый объём. Без записей
  * @doc
  * @name getsize
  * @alias Storage
@@ -563,27 +609,31 @@ function erase(name){
  */
 
 function getsize(call){
-    if (localStorage) {
-        let i = 0
-        let t = setInterval(()=>{
-            i += 250
-
-            try {
-                localStorage.setItem('testsize', new Array((i * 1024) + 1).join('a'))
-                localStorage.removeItem('testsize')
-            } 
-            catch (e) {
-                localStorage.removeItem('testsize')
-                
-                clearInterval(t)
-            }
-
-            call((i - 250) * 1024)
-        },100)
+    if (navigator.storage && navigator.storage.estimate) {
+        navigator.storage.estimate().then((res)=>{
+            call(Math.max(0, (res.quota || 0) - (res.usage || 0)))
+        }, ()=>{
+            call(localFree())
+        })
     }
     else{
-        call(5000 * 1024)
+        call(localFree())
     }
+}
+
+function localFree(){
+    if (!localStorage) return 5000 * 1024
+
+    let used = 0
+
+    for (let i = 0; i < localStorage.length; i++){
+        let value = localStorage.getItem(localStorage.key(i))
+
+        if (value) used += value.length
+    }
+
+    // старый WebKit даёт около 5 МБ под localStorage — та же константа, что и без localStorage
+    return Math.max(0, 5000 * 1024 - used)
 }
 
 export default {

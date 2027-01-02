@@ -16,8 +16,10 @@ const CustomConfig = Object.freeze({
     playerSuspendOnScreensaverEnabled: RuntimeConfig.playerSuspendOnScreensaverEnabled === true,
     builtinAdsEnabled: RuntimeConfig.builtinAdsEnabled === true,
     shotsEnabled: RuntimeConfig.shotsEnabled === true,
+    servicesPluginsEnabled: RuntimeConfig.servicesPluginsEnabled === true,
     get trailersEnabled(){
-        return RuntimeConfig.trailersEnabled !== false &&
+        // opt-in: в сборке больше нет youtube web-движка, трейлеры включают кнопки через Android-intent
+        return RuntimeConfig.trailersEnabled === true &&
             !(typeof window !== 'undefined' && window.lampa_settings?.disable_features?.trailers)
     },
     vidaa4kEnabled: RuntimeConfig.vidaa4kEnabled === true && vidaa,
@@ -32,6 +34,7 @@ const CustomConfig = Object.freeze({
     networkMetricsEnabled: RuntimeConfig.networkMetricsEnabled !== false,
     progressiveCardEnabled: RuntimeConfig.progressiveCardEnabled !== false,
     fastStartupEnabled: RuntimeConfig.fastStartupEnabled !== false,
+    region: RuntimeConfig.region || 'auto',
     disableBuiltinAds: RuntimeConfig.builtinAdsEnabled !== true
 })
 

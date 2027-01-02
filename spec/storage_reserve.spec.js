@@ -1,4 +1,6 @@
 import {beforeEach, expect, suite, test, vi} from 'vitest'
+import Cache from '../src/utils/cache'
+import Noty from '../src/interaction/noty'
 
 const cache = vi.hoisted(()=>({ rows: {}, fail: false, delayedRead: null, pendingWrites: null }))
 
@@ -56,6 +58,12 @@ function fakeLocalStorage(){
         error: quotaError(),
         getItem(key){
             return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null
+        },
+        key(i){
+            return Object.keys(data)[i] ?? null
+        },
+        get length(){
+            return Object.keys(data).length
         },
         setItem(key, value){
             let used = Object.keys(data).reduce((a, k)=> a + (k == key ? 0 : data[k].length), 0)
@@ -162,7 +170,7 @@ suite('overflow', ()=>{
         expect(cache.rows.name.value).toBe('new')
     })
 
-    test('other errors do not touch the stored value', async ()=>{
+    test('other errors no longer prevent the main IndexedDB write', async ()=>{
         await start()
 
         local.setItem('name', 'old')
@@ -170,8 +178,10 @@ suite('overflow', ()=>{
 
         await overflow('name', 'new')
 
-        expect(local.getItem('name')).toBe('old')
-        expect(cache.rows.name).toBe(undefined)
+        // зеркало упало не по квоте: устаревшая LS-копия вытеснена коммитом, значение живёт в IDB
+        expect(local.getItem('name')).toBe(null)
+        expect(cache.rows.name.value).toBe('new')
+        expect(Storage.get('name')).toBe('new')
     })
 
     test('callerror is called on overflow', async ()=>{
@@ -183,12 +193,43 @@ suite('overflow', ()=>{
 
         Storage.set('name', 'new', false, ()=> called++)
 
-        expect(called).toBe(1)
+        await flush()
+        expect(called).toBe(0) // IDB принял значение — звать коллбэк отказа нельзя
+
+        cache.fail = true
+
+        Storage.set('name', 'new2', false, ()=> called++)
+
+        await flush()
+        expect(called).toBe(1) // оба стора упали — вызывающий узнаёт
+    })
+
+    test('failed rewrite keeps the last value saved in both stores', async ()=>{
+        await start()
+
+        Storage.set('name', 'v1')
+
+        await flush()
+
+        local.limit = 0
+        cache.fail = true
+
+        Storage.set('name', 'v2')
+
+        await flush()
+
+        expect(Storage.get('name')).toBe('v1')   // readed не должен врать после двойного отказа
+        expect(Storage.value('name')).toBe('v1')
+        expect(cache.rows.name.value).toBe('v1')
+
+        await start()
+
+        expect(Storage.get('name')).toBe('v1')
     })
 })
 
 suite('reserve stays up to date', ()=>{
-    test('successful write removes the reserve entry', async ()=>{
+    test('successful write updates the reserve entry, eviction no longer loses it', async ()=>{
         await start()
         await overflow('name', 'old')
 
@@ -196,13 +237,14 @@ suite('reserve stays up to date', ()=>{
 
         await flush()
 
-        expect(cache.rows.name).toBe(undefined)
+        expect(cache.rows.name.value).toBe('new')
+        expect(local.getItem('name')).toBe('new')
 
         local.removeItem('name')
 
         await start()
 
-        expect(Storage.get('name', 'default')).toBe('default')
+        expect(Storage.get('name', 'default')).toBe('new')
     })
 
     test('write that fits during a pending overflow is not removed', async ()=>{
@@ -219,7 +261,78 @@ suite('reserve stays up to date', ()=>{
         await flush()
 
         expect(local.getItem('name')).toBe('second')
-        expect(cache.rows.name).toBe(undefined)
+        // IDB-first: строка не удаляется, в ней то же значение, что в зеркале
+        expect(cache.rows.name.value).toBe('second')
+    })
+
+    test('every set reaches IndexedDB first, localStorage mirror is synchronous', async ()=>{
+        await start()
+
+        let order = []
+        let rewrite = Cache.rewriteData
+
+        Cache.rewriteData = (...a)=>{
+            order.push('idb')
+
+            return rewrite(...a)
+        }
+
+        let setItem = local.setItem
+
+        local.setItem = (k, v)=>{
+            order.push('ls')
+
+            return setItem(k, v)
+        }
+
+        cache.pendingWrites = []
+
+        Storage.set('name', 'value')
+
+        Cache.rewriteData = rewrite
+        local.setItem = setItem
+
+        expect(order).toEqual(['idb', 'ls'])                 // put начат до зеркала, зеркало синхронно в set()
+        expect(cache.pendingWrites.length).toBe(1)           // до возврата set()
+        expect(local.getItem('name')).toBe('value')          // немедленное чтение возможно
+        expect(Storage.get('name')).toBe('value')
+
+        cache.pendingWrites[0].commit()
+        cache.pendingWrites = null
+
+        await flush()
+
+        expect(cache.rows.name.value).toBe('value')
+        expect(local.getItem('name')).toBe('value')          // зеркало не вытесняется при успехе
+    })
+
+    test('a normal write survives restart when localStorage gets evicted', async ()=>{
+        await start()
+
+        Storage.set('name', 'v1')
+
+        await flush()
+
+        local.clear()
+
+        await start()
+
+        expect(Storage.get('name', 'default')).toBe('v1')    // сегодня: потеряна — строка в IDB не писалась
+    })
+
+    test('typed mirror values (false/0) keep their rows on boot', async ()=>{
+        cache.rows.flag = {key: 'flag', value: false}
+        local.setItem('flag', 'false')
+        cache.rows.count = {key: 'count', value: 0}
+        local.setItem('count', '0')
+
+        await start()
+
+        // String-сравнение при гидрации: нативный резерв не считается «расхождением»
+        expect(cache.rows.flag.value).toBe(false)
+        expect(cache.rows.count.value).toBe(0)
+        expect(Storage.get('flag', 'true')).toBe(false)
+        expect(Storage.get('count', 5)).toBe(0)
     })
 
     test('stale entries are dropped on start', async ()=>{
@@ -396,26 +509,123 @@ suite('clear', ()=>{
         expect(()=> clear(false)).not.toThrow()
         expect(local.getItem('online_big')).toBe('')
     })
-})
 
-suite('getsize', ()=>{
-    test('does not keep the test key between measurements', async ()=>{
+    // внешнее ревью 2027-01: раньше full clear перезагружался слепым setTimeout(3000) независимо от
+    // исхода clearTable — при отказе/зависании IDB данные воскресали из резервных строк
+    test('full clear: reload only after clearTable resolves', async ()=>{
         await start()
+
+        let reload = vi.spyOn(window.location, 'reload')
+        let clearTable = vi.spyOn(Cache, 'clearTable').mockImplementation(()=>Promise.resolve())
+        let show = vi.spyOn(Noty, 'show').mockImplementation(()=>{})
 
         vi.useFakeTimers()
 
-        Storage.getsize(()=>{})
+        Storage.clear(true)
 
-        vi.advanceTimersByTime(250)
+        expect(clearTable).toHaveBeenCalledWith('storage')
 
-        expect(local.getItem('testsize')).toBe(null)
+        await vi.advanceTimersByTimeAsync(2999)
+        expect(reload).not.toHaveBeenCalled()
 
-        local.limit = 0
+        await vi.advanceTimersByTimeAsync(2)
+        expect(reload).toHaveBeenCalledTimes(1)
+        expect(show).not.toHaveBeenCalledWith('settings_clear_cache_fail')
 
-        vi.advanceTimersByTime(100)
-
+        clearTable.mockRestore()
+        show.mockRestore()
+        reload.mockRestore()
         vi.useRealTimers()
+    })
 
+    test('full clear: two failed attempts warn and still reload', async ()=>{
+        await start()
+
+        let reload = vi.spyOn(window.location, 'reload')
+        let calls = 0
+        let clearTable = vi.spyOn(Cache, 'clearTable').mockImplementation(()=>{
+            calls++
+
+            return Promise.reject(new Error('closed'))
+        })
+        let show = vi.spyOn(Noty, 'show').mockImplementation(()=>{})
+
+        vi.useFakeTimers()
+
+        Storage.clear(true)
+        await vi.advanceTimersByTimeAsync(12000)
+
+        expect(calls).toBe(2)
+        expect(show).toHaveBeenCalledWith('settings_clear_cache_fail')
+        expect(reload).toHaveBeenCalledTimes(1)
+
+        clearTable.mockRestore()
+        show.mockRestore()
+        reload.mockRestore()
+        vi.useRealTimers()
+    })
+
+    test('full clear: hanging clearTable reloads on the 10s safety timer', async ()=>{
+        await start()
+
+        let reload = vi.spyOn(window.location, 'reload')
+        let clearTable = vi.spyOn(Cache, 'clearTable').mockImplementation(()=>new Promise(()=>{}))
+        let show = vi.spyOn(Noty, 'show').mockImplementation(()=>{})
+
+        vi.useFakeTimers()
+
+        Storage.clear(true)
+
+        await vi.advanceTimersByTimeAsync(9999)
+        expect(reload).not.toHaveBeenCalled()
+
+        await vi.advanceTimersByTimeAsync(2)
+        expect(reload).toHaveBeenCalledTimes(1)
+
+        clearTable.mockRestore()
+        show.mockRestore()
+        reload.mockRestore()
+        vi.useRealTimers()
+    })
+})
+
+suite('getsize', ()=>{
+    test('uses storage estimate without any writes', async ()=>{
+        await start()
+
+        let spy = vi.spyOn(local, 'setItem')
+
+        vi.stubGlobal('navigator', { storage: { estimate: ()=>Promise.resolve({ quota: 1048576, usage: 248576 }) } })
+
+        let size = null
+
+        Storage.getsize((s)=> size = s)
+
+        await flush()
+
+        expect(size).toBe(1048576 - 248576)
+        expect(spy).not.toHaveBeenCalled()
+        expect(local.getItem('testsize')).toBe(null)
+    })
+
+    test('without estimate counts localStorage value lengths, writing nothing', async ()=>{
+        await start()
+
+        vi.stubGlobal('navigator', {})
+
+        let spy = vi.spyOn(local, 'setItem')
+
+        local.setItem('a', 'x'.repeat(1024))
+        local.setItem('b', 'y'.repeat(2048))
+
+        spy.mockClear()
+
+        let size = null
+
+        Storage.getsize((s)=> size = s)
+
+        expect(size).toBe(5000 * 1024 - 3072)
+        expect(spy).not.toHaveBeenCalled()
         expect(local.getItem('testsize')).toBe(null)
     })
 
@@ -478,7 +688,7 @@ suite('JSON.stringify error', ()=>{
 })
 
 suite('restore', ()=>{
-    test('value that fits goes to localStorage and removes the reserve entry', async ()=>{
+    test('value that fits goes to localStorage and updates the reserve entry', async ()=>{
         await start()
         await overflow('name', 'old')
 
@@ -487,7 +697,7 @@ suite('restore', ()=>{
         await flush()
 
         expect(local.getItem('name')).toBe('new')
-        expect(cache.rows.name).toBe(undefined)
+        expect(cache.rows.name.value).toBe('new')
     })
 
     test('value that does not fit goes to the reserve', async ()=>{
@@ -516,14 +726,34 @@ suite('restore', ()=>{
         expect(local.getItem('name')).toBe('old')
     })
 
-    test('other errors are reported as not saved', async ()=>{
+    test('storage errors no longer lose the restore: IndexedDB answers for it', async ()=>{
         await start()
 
         local.limit = 0
         local.error = quotaError('SecurityError', 18)
 
+        expect(await Storage.restore('name', 'new')).toBe(true)
+        expect(cache.rows.name.value).toBe('new')
+    })
+
+    // внешнее ревью 2027-01: LS-зеркало живо, IDB лёг — для пользователя значение
+    // переживёт рестарт (сверка task()), но вызывающий получал false
+    test('live LS mirror with a dead IndexedDB counts as a saved restore', async ()=>{
+        await start()
+
+        cache.fail = true
+
+        expect(await Storage.restore('name', 'new')).toBe(true)
+        expect(local.getItem('name')).toBe('new')
+    })
+
+    test('both stores failed still reports false', async ()=>{
+        await start()
+
+        local.limit = 0
+        cache.fail = true
+
         expect(await Storage.restore('name', 'new')).toBe(false)
-        expect(cache.rows.name).toBe(undefined)
     })
 })
 
@@ -663,12 +893,17 @@ suite('storage mutation and hydration races',()=>{
         Storage.set('favorite','new-local')
         local.limit=0
         const restore=Storage.restore('favorite','same')
+        // IDB-first: каждое set тоже пишет в резерв — операции [set, set, restore]
         cache.pendingWrites[0].commit()
         await flush()
         expect(local.getItem('favorite')).toBe('new-local')
-        cache.pendingWrites[1].reject(new Error('cannot commit'))
+        cache.pendingWrites[1].commit()
+        await flush()
+        cache.pendingWrites[2].reject(new Error('cannot commit'))
         expect(await restore).toBe(false)
         expect(local.getItem('favorite')).toBe('new-local')
         expect(Storage.value('favorite')).toBe('new-local')
+        cache.pendingWrites=null
+        expect(cache.rows.favorite.value).toBe('new-local')
     })
 })

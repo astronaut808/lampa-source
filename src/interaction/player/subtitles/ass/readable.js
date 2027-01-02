@@ -15,6 +15,7 @@ import Parser from './parser'
 
 const BAND = [1, 2, 3, 7, 8, 9]
 const SIZES = {small: 0.8, normal: 1, large: 1.2}
+const LEGACY_AN = {1: 1, 2: 2, 3: 3, 5: 7, 6: 8, 7: 9, 9: 4, 10: 5, 11: 6} // та же таблица, что в parser.js
 
 const STROKE_MIN   = 0.0035 // минимальная толщина контура, доля высоты кадра (около 3,8 px при 1080p)
 const BACKDROP_PAD = 0.2    // отступ подложки от текста, доля размера шрифта
@@ -25,6 +26,50 @@ function round(v){
 }
 
 /**
+ * Есть ли видимый текст без сборки модели сегментов; рисование внутри {\pN}...{\p0} текстом не считается (как model.hasText)
+ * shortcut: теги вне {...} и {\p} без аргумента трактуются иначе, чем Parser, — на валидных ASS-файлах расхождений нет
+ */
+function hasText(text){
+    let re   = /\{([^}]*)\}/g
+    let draw = false
+    let last = 0
+    let m
+
+    let visible = (s)=> /\S/.test(s.replace(/\\[nNh]/g, ' '))
+
+    while((m = re.exec(text)) !== null){
+        if(!draw && visible(text.slice(last, m.index))) return true
+
+        let p = /\\p(\d+)/.exec(m[1])
+
+        if(p) draw = parseInt(p[1], 10) > 0
+
+        last = m.index + m[0].length
+    }
+
+    return !draw && visible(text.slice(last))
+}
+
+/**
+ * Выравнивание события: первое валидное значение \an/\a из текста (как в buildModel), иначе — из стиля
+ */
+function eventAn(ev, style){
+    let re = /\\a(n?)(\d+)/g
+    let m
+
+    while((m = re.exec(ev.text)) !== null){
+        let v = parseInt(m[2], 10)
+
+        if(m[1]){
+            if(v >= 1 && v <= 9) return v
+        }
+        else if(LEGACY_AN[v]) return LEGACY_AN[v]
+    }
+
+    return style.an
+}
+
+/**
  * Имена стилей основных реплик
  * @param {object} doc - результат Parser.parse
  * @returns {string[]}
@@ -32,19 +77,22 @@ function round(v){
 function dialogueStyles(doc){
     let stat = {}
 
+    // дешёвая классификация по сырым полям события вместо полного getModel на каждое событие (аудит 2027-01 ч.3 №9)
     doc.events.forEach(ev=>{
-        let model = Parser.getModel(ev, doc)
+        let text = ev.text
 
-        if(!model.hasText) return
+        if(!hasText(text)) return
 
         let st = stat[ev.style] || (stat[ev.style] = {total: 0, plain: 0})
 
         st.total++
 
-        let karaoke = model.segments.some(s=> s.p.kt)
-        let band    = BAND.indexOf(model.an) >= 0
+        let karaoke = text.indexOf('\\k') >= 0 || text.indexOf('\\K') >= 0
+        // тот же фолбэк стиля, что в parser.buildModel: неизвестный стиль → Default → первый определённый
+        let style   = doc.styles[ev.style] || doc.styles.Default || doc.styles[Object.keys(doc.styles)[0]] || {an: 2}
+        let band    = BAND.indexOf(eventAn(ev, style)) >= 0
 
-        if(!model.pos && !model.move && !karaoke && band) st.plain++
+        if(!karaoke && band && text.indexOf('\\pos') < 0 && text.indexOf('\\move') < 0) st.plain++
     })
 
     return Object.keys(stat).filter(name=> stat[name].total > 0 && stat[name].plain / stat[name].total >= 0.8)

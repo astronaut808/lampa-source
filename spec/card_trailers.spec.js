@@ -4,7 +4,7 @@ import {loadBrowserModule} from './helpers/browser_module'
 
 function harness({policy, profile, lang='ru'}){
     const window = {
-        LampaRuntimeConfig: policy === 'runtime' ? {trailersEnabled:false} : {},
+        LampaRuntimeConfig: policy === 'runtime' ? {trailersEnabled:false} : policy === 'default' ? {trailersEnabled:true} : {},
         lampa_settings: {account_use:true, disable_features:{trailers:policy === 'upstream'}}
     }
     const pending = [], requests = []

@@ -81,7 +81,6 @@ function rezka(component, _object){
         let url = embed + 'serial/'+voice+'/iframe?h=gidonline.io'
 
         network.clear()
-        network.timeout(10000)
 
         network.native(url,(str)=>{
             extractData(str)
@@ -89,14 +88,13 @@ function rezka(component, _object){
             call()
         },(a,c)=>{
             component.doesNotAnswer()
-        },false,{
+        },false,{ timeout: 10000,
             dataType: 'text'
         })
     }
 
     function getFirstTranslate(id, call){
         network.clear()
-        network.timeout(10000)
 
         network.native(embed + 'embed/'+id + '?s=1',(str)=>{
             extractData(str)
@@ -105,14 +103,13 @@ function rezka(component, _object){
             else component.doesNotAnswer()
         },(a,c)=>{
             component.doesNotAnswer()
-        },false,{
+        },false,{ timeout: 10000,
             dataType: 'text'
         })
     }
 
     function getEmbed(url){
         network.clear()
-        network.timeout(10000)
 
         network.native(url,(str)=>{
             component.loading(false)
@@ -124,7 +121,7 @@ function rezka(component, _object){
             append()
         },(a,c)=>{
             component.doesNotAnswer()
-        },false,{
+        },false,{ timeout: 10000,
             dataType: 'text'
         })
     }
@@ -132,7 +129,6 @@ function rezka(component, _object){
     function getFilm(id, voice){
         network.clear()
 
-        network.timeout(10000)
 
         let url = embed
 
@@ -222,7 +218,6 @@ function rezka(component, _object){
 
         network.clear()
 
-        network.timeout(3000)
 
         network.native(url,(str)=>{
             var videos = str.match("file': '(.*?)'")
@@ -270,7 +265,7 @@ function rezka(component, _object){
             }
             else error()
 
-        },error,false,{
+        },error,false,{ timeout: 3000,
             dataType: 'text'
         })
     }

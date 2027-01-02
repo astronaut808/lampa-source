@@ -195,7 +195,6 @@ function component(object){
         }
 
         const pillow = (a, c)=>{
-            network.timeout(1000*15)
 
             network.native('https://kinopoiskapiunofficial.tech/api/v2.1/films/search-by-keyword?keyword='+encodeURIComponent(query),(json)=>{
                 json.data = json.films
@@ -203,7 +202,7 @@ function component(object){
                 display(json)
             },(a, c)=>{
                 this.doesNotAnswer()
-            },false,{
+            },false,{ timeout: 1000*15,
                 headers: {
                     'X-API-KEY': '2d55adfd-019d-4567-bbf7-67d503f61b5a'
                 }
@@ -219,14 +218,13 @@ function component(object){
             else{
                 let url_end = Lampa.Utils.addUrlComponent(url, imdb_id ? 'imdb_id=' + encodeURIComponent(imdb_id) : 'title='+encodeURIComponent(query))
 
-                network.timeout(1000*15)
                 
                 network.native(url_end,(json)=>{
                     if(json.data && json.data.length) display(json)
                     else{
                         network.native(Lampa.Utils.addUrlComponent(url, 'title='+encodeURIComponent(query)),display.bind(this),pillow.bind(this))
                     }
-                },pillow.bind(this))
+                },pillow.bind(this), null, {timeout: 1000*15})
             }
         }
 
@@ -248,13 +246,12 @@ function component(object){
             let tmdburl = (object.movie.name ? 'tv' : 'movie') + '/' + object.movie.id + '/external_ids?api_key=4ef0d7355d9ffb5151e987764708ce96&language=ru'
             let baseurl = Lampa.TMDB.api(tmdburl)
 
-            network.timeout(1000*10)
 
             network.native(baseurl, function (ttid) {
                 letgo(ttid.imdb_id)
             },(a, c)=>{
                 letgo()
-            })
+            }, null, {timeout: 1000*10})
         }
         else{
             letgo()

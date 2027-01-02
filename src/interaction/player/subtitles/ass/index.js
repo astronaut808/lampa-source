@@ -102,11 +102,25 @@ function show(url, video, parent, ctx){
     let makeHost = ()=> ({
         parent: element(parent),
         video: video,
-        time: ()=>{
-            let shift = parseInt(Storage.get('player_subs_shift_time', '0'))
+        // сдвиг читается не чаще раза в секунду — localStorage.get+parseInt каждый кадр рендера мешали (аудит 2027-01 ч.3 №8)
+        time: (()=>{
+            let shift = 0
+            let at    = 0
 
-            return video.currentTime - (isNaN(shift) ? 0 : shift)
-        },
+            return ()=>{
+                let now = Date.now()
+
+                if(now - at >= 1000){
+                    at = now
+
+                    let v = parseInt(Storage.get('player_subs_shift_time', '0'))
+
+                    shift = isNaN(v) ? 0 : v
+                }
+
+                return video.currentTime - shift
+            }
+        })(),
         rect: ()=>{
             let box = video.getBoundingClientRect()
             let vw  = video.videoWidth

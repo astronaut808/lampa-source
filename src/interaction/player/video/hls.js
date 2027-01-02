@@ -106,6 +106,15 @@ function update(seconds){
     Cue.draw(active ? (active.text || '') : '')
 }
 
+// this hls.js build (1.4.7) reads only manifestLoadPolicy; legacy manifestLoading* keys are dead Defaults entries
+function manifestPolicy(timeout, retry){
+    return {default: {
+        maxTimeToFirstByteMs: timeout, maxLoadTimeMs: timeout,
+        timeoutRetry: {maxNumRetry: 2, retryDelayMs: 0, maxRetryDelayMs: 0},
+        errorRetry: {maxNumRetry: 1, retryDelayMs: 1000, maxRetryDelayMs: retry}
+    }}
+}
+
 function shouldUseProgram(videoEl, playdata, src, tv){
     const options = Vidaa.profile(src, playdata, tv)
     let use_program = Storage.field('player_hls_method') == 'hlsjs' || Platform.chromeVersion() > 120
@@ -137,8 +146,7 @@ function createProgram(src, videoEl, playdata, callbacks, options){
             maxBufferLength: 40, maxMaxBufferLength: 60,
             maxBufferSize: 100 * 1024 * 1024, backBufferLength: 15
         } : {}),
-        manifestLoadTimeout: timeout,
-        manifestLoadMaxRetryTimeout: playdata.hls_retry_timeout || 30000,
+        manifestLoadPolicy: manifestPolicy(timeout, playdata.hls_retry_timeout || 30000),
         renderTextTracksNatively: false,
         xhrSetup: function(xhr){
             xhr.timeout = timeout
@@ -149,6 +157,7 @@ function createProgram(src, videoEl, playdata, callbacks, options){
     })
 
     const current = ()=>instance === _hls && callbacks.current()
+    let recovered = {}
     if(profile && profile.recovery) monitor = Vidaa.monitor(instance, videoEl, src, callbacks)
 
     instance.on(Hls.Events.ERROR, function(_, data){
@@ -166,12 +175,34 @@ function createProgram(src, videoEl, playdata, callbacks, options){
 
         if(!current()) return
         if(monitor && data.fatal){
-            if(data.type === Hls.ErrorTypes.NETWORK_ERROR){
-                const manifest = data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR || data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT
-                if(monitor.recover(manifest ? 'manifest' : 'network')) return
+            // only manifest load/timeout are worth the mirror retry; parse/codecs fatals reload a broken
+            // playlist or reattach a doomed decoder — leave them to their own handling below, just tear down
+            const hopeless = typeof data.details === 'string' && data.details.indexOf('manifest') === 0 &&
+                data.details !== Hls.ErrorDetails.MANIFEST_LOAD_ERROR && data.details !== Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT
+            if(!hopeless){
+                if(data.type === Hls.ErrorTypes.NETWORK_ERROR){
+                    const manifest = data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR || data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT
+                    if(monitor.recover(manifest ? 'manifest' : 'network')) return
+                }
+                if(data.type === Hls.ErrorTypes.MEDIA_ERROR && monitor.recover('media')) return
             }
-            if(data.type === Hls.ErrorTypes.MEDIA_ERROR && data.details !== Hls.ErrorDetails.MANIFEST_PARSING_ERROR && monitor.recover('media')) return
             monitor.destroy()
+        }
+        if(!monitor && data.fatal){
+            // hls.js gives up on fatal without a try; every manifest-* failure (load, timeout, parse, codecs)
+            // has its own retry/fallback below — startLoad/recoverMediaError cannot fix a broken playlist
+            // (retries are bounded by manifestLoadPolicy, see manifestPolicy)
+            const manifest = typeof data.details === 'string' && data.details.indexOf('manifest') === 0
+            const kind = manifest ? '' : data.type === Hls.ErrorTypes.MEDIA_ERROR ? 'media'
+                : data.type === Hls.ErrorTypes.NETWORK_ERROR ? 'network' : ''
+            if(kind && !recovered[kind]){
+                recovered[kind] = true
+                console.log('Player','hls recovery', kind)
+                if(callbacks.diagnostic) callbacks.diagnostic({kind:'recovery', reason:kind})
+                if(kind === 'media') instance.recoverMediaError()
+                else instance.startLoad(videoEl.currentTime)
+                return
+            }
         }
         if(data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR){
             if(data.reason === "no EXTM3U delimiter"){
@@ -194,7 +225,8 @@ function createProgram(src, videoEl, playdata, callbacks, options){
     instance.on(Hls.Events.MANIFEST_PARSED, function(){
         if(!current()) return
         if(!profile){
-            instance.currentLevel = levelDefault(instance)
+            // startLevel keeps ABR free: currentLevel would pin the level and block auto-downgrade on weak lines
+            instance.startLevel = levelDefault(instance)
             return
         }
         const best = Vidaa.chooseLevel(instance.levels)
@@ -236,6 +268,10 @@ function createProgram(src, videoEl, playdata, callbacks, options){
             const rate = instance.levels[levelIndex]?.bitrate
             // The time floor in HLS.js can override the byte target on high-bitrate variants.
             if(rate > 0) instance.config.maxBufferLength = Math.max(12, Math.min(40, Math.floor(8 * instance.config.maxBufferSize / rate)))
+        }
+        if(!profile && callbacks.levels){
+            const built = buildLevels()
+            if(built) callbacks.levels(built.levels, built.current)
         }
         if(callbacks.diagnostic){
             callbacks.diagnostic({kind: 'level_switched', level: Number(levelIndex) || 0})
@@ -298,14 +334,24 @@ function createProgram(src, videoEl, playdata, callbacks, options){
 }
 
 function createParser(src, playdata, callbacks, options){
+    // playdata.quality already drives the panel (Option.setLevels ignores parsed levels while qualities are set)
+    // and a non-fixed parser would end up loading this same src — skip it to avoid the second manifest download
+    // shortcut: skipping drops manifest translate labels by design — the native element exposes its own track
+    // titles; only names get poorer, lists/urls unaffected. Empty maps must not skip: the panel needs the manifest
+    const has_quality = playdata.quality && Object.keys(playdata.quality).length > 0
+
+    if(has_quality && (!options || options.mode !== 'fixed')){
+        console.log('Player','hls parse skipped, qualities provided')
+        callbacks.load(src)
+        return
+    }
     let timeout = playdata.hls_manifest_timeout || 10000
     let send_load_ready = false
 
     console.log('Player','hls start parse')
 
     const parser = _hls_parser = new Hls({
-        manifestLoadTimeout: timeout,
-        manifestLoadMaxRetryTimeout: playdata.hls_retry_timeout || 30000,
+        manifestLoadPolicy: manifestPolicy(timeout, playdata.hls_retry_timeout || 30000),
         xhrSetup: function(xhr){
             xhr.timeout = timeout
             xhr.ontimeout = function(){
@@ -387,24 +433,27 @@ function buildLevels(savedLevel){
 
     _hls.levels.forEach((level,i)=>{
         level.title = levelName(level)
-        if(profile) level.quality = level.title
+        level.quality = level.title
 
         if(_hls.currentLevel == i){
             current_level  = level.title
             level.selected = true
         }
 
-        Object.defineProperty(level, "enabled", {
-            set: (v)=>{
-                if(v){
-                    if(profile) profile.manual = i
-                    _hls.currentLevel = i
-                    _hls.levels.map(e=>e.selected = false)
-                    level.selected = true
-                }
-            },
-            get: ()=>{}
-        })
+        // LEVEL_SWITCHED makes buildLevels re-run on the same level objects; a bare defineProperty would throw
+        if(!Object.getOwnPropertyDescriptor(level, 'enabled')){
+            Object.defineProperty(level, "enabled", {
+                set: (v)=>{
+                    if(v){
+                        if(profile) profile.manual = i
+                        _hls.currentLevel = i
+                        _hls.levels.map(e=>e.selected = false)
+                        level.selected = true
+                    }
+                },
+                get: ()=>{}
+            })
+        }
     })
 
     if(typeof savedLevel !== 'undefined' && _hls.levels[savedLevel]){
@@ -417,13 +466,15 @@ function buildLevels(savedLevel){
         if(_hls.currentLevel >= 0) current_level = _hls.levels[_hls.currentLevel].title
     }
 
-    if(profile && profile.mode !== 'fixed'){
+    // Внешнее ревью 2027-01: и без профиля (vanilla) панель обязана отдавать AUTO — иначе
+    // ручной пин currentLevel не снимается. Для fixed-режима, как и раньше, строки AUTO нет.
+    if((profile && profile.mode !== 'fixed') || !profile){
         const instance = _hls
         const auto = {
             title:'AUTO', quality:'AUTO', selected:instance.manualLevel === -1,
             set enabled(value){
                 if(!value || instance !== _hls) return
-                profile.manual = undefined
+                if(profile) profile.manual = undefined
                 instance.currentLevel = -1
             }
         }
@@ -438,7 +489,8 @@ function buildLevels(savedLevel){
 
 function currentLevel(){
     if(profile && _hls) return profile.manual ?? -1
-    return _hls ? _hls.currentLevel : undefined
+    // manualLevel only: currentLevel is the ABR-active level and would pin it on the next source restore
+    return _hls ? _hls.manualLevel : undefined
 }
 
 function isActive(){

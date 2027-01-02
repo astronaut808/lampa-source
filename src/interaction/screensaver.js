@@ -89,6 +89,7 @@ class Screensaver{
 
     show(type, params){
         clearTimeout(this.timer)
+        this.timer = null
 
         this.html.stop(true, true)
 
@@ -116,15 +117,25 @@ class Screensaver{
     }
 
     resetTimer(){
+        // resetTimer зовётся на каждый timeupdate (~4/с) — для обратного отсчёта простоя грубость в 5с допустима
+        // (аудит ч.2 №10). Троттлинг действует, только пока показ вообще возможен: выключение или показ
+        // обязаны снять взведённый таймер немедленно. Во время слайдшоу this.timer == null,
+        // поэтому перевод взвода после show()/stopSlideshow() происходит немедленно
+        const eligible = Storage.field('screensaver') && this.enabled && !this.worked
+
+        if(eligible && this.timer && Date.now() - this.time_reset < 5000) return
+
         clearTimeout(this.timer)
+        this.timer = null
 
         this.time_reset = Date.now()
 
-        if(!Storage.field('screensaver') || !this.enabled || this.worked) return
+        if(!eligible) return
 
         let timeout = 1000 * 60 * Storage.field('screensaver_time')
 
         this.timer = setTimeout(()=>{
+            this.timer = null
             //для ведра, когда в лампе появляетя фокус срабатывает таймер
             if(Date.now() - this.time_reset <= timeout + 100) this.show()
             else this.resetTimer()
