@@ -181,8 +181,8 @@ function writeReserve(name, write){
     }).catch(e=>{
         if(pending[name] === operation){
             delete pending[name]
-            // зеркало в localStorage приняло значение — кэш в памяти верен, откатывать нечего
-            if(window.localStorage.getItem(name) === null) delete readed[name]
+            // память верна только если зеркало реально хранит ЭТУ запись, а не прежнюю
+            if(window.localStorage.getItem(name) !== String(operation.value)) delete readed[name]
         }
         console.log('Storage', 'Cache error:', e.message, e.stack, e)
 
@@ -296,7 +296,7 @@ function set(name, value, nolisten, callerror){
 
     // IndexedDB — основной store, localStorage — синхронное зеркало (аудит 2027-01, ч.1 №3).
     // shortcut: до открытия Cache.db put отваливается и значение живёт только в LS-зеркале до ближайшей перезаписи ключа
-    writeReserve(name, write)
+    let saved = writeReserve(name, write)
 
     try{
         window.localStorage.setItem(name, write)
@@ -308,7 +308,10 @@ function set(name, value, nolisten, callerror){
         if(isQuotaError(e)){
             console.log('Storage', 'QuotaExceededError:', name, value)
 
-            if(callerror) callerror(e)
+            // вызывающий (timeline) узнаёт только о двойном отказе — иначе значение уже в безопасности
+            saved.then((ok)=>{
+                if(!ok && callerror) callerror(e)
+            })
         }
     }
     

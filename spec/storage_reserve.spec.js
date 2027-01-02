@@ -192,7 +192,38 @@ suite('overflow', ()=>{
 
         Storage.set('name', 'new', false, ()=> called++)
 
-        expect(called).toBe(1)
+        await flush()
+        expect(called).toBe(0) // IDB принял значение — звать коллбэк отказа нельзя
+
+        cache.fail = true
+
+        Storage.set('name', 'new2', false, ()=> called++)
+
+        await flush()
+        expect(called).toBe(1) // оба стора упали — вызывающий узнаёт
+    })
+
+    test('failed rewrite keeps the last value saved in both stores', async ()=>{
+        await start()
+
+        Storage.set('name', 'v1')
+
+        await flush()
+
+        local.limit = 0
+        cache.fail = true
+
+        Storage.set('name', 'v2')
+
+        await flush()
+
+        expect(Storage.get('name')).toBe('v1')   // readed не должен врать после двойного отказа
+        expect(Storage.value('name')).toBe('v1')
+        expect(cache.rows.name.value).toBe('v1')
+
+        await start()
+
+        expect(Storage.get('name')).toBe('v1')
     })
 })
 
@@ -286,6 +317,21 @@ suite('reserve stays up to date', ()=>{
         await start()
 
         expect(Storage.get('name', 'default')).toBe('v1')    // сегодня: потеряна — строка в IDB не писалась
+    })
+
+    test('typed mirror values (false/0) keep their rows on boot', async ()=>{
+        cache.rows.flag = {key: 'flag', value: false}
+        local.setItem('flag', 'false')
+        cache.rows.count = {key: 'count', value: 0}
+        local.setItem('count', '0')
+
+        await start()
+
+        // String-сравнение при гидрации: нативный резерв не считается «расхождением»
+        expect(cache.rows.flag.value).toBe(false)
+        expect(cache.rows.count.value).toBe(0)
+        expect(Storage.get('flag', 'true')).toBe(false)
+        expect(Storage.get('count', 5)).toBe(0)
     })
 
     test('stale entries are dropped on start', async ()=>{
