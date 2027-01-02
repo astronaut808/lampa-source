@@ -722,18 +722,17 @@ function discovery(){
 }
 
 function extensions(call){
-    let headers = {}
+    // params запроса, а не HTTP-заголовки: timeout читает reguest, в заголовки уходит только params.headers
+    let params = {
+        timeout: 5000 // запрос в экземпляре network не один — таймаут только для этого вызова
+    }
 
     if(Permit.token && window.lampa_settings.account_use){
-        headers = {
-            headers: {
-                token: Permit.token,
-                profile: Permit.account.profile.id
-            }
+        params.headers = {
+            token: Permit.token,
+            profile: Permit.account.profile.id
         }
     }
-    
-    headers.timeout = 5000 // запрос в экземпляре network не один — таймаут только для этого вызова
     network.silent(Utils.protocol() + Manifest.cub_domain + '/api/extensions/list', (result)=>{
     //network.silent('http://localhost:3100/api/extensions/list', (result)=>{
         if(result.secuses){
@@ -746,7 +745,7 @@ function extensions(call){
         }
     },()=>{
         call(Storage.get('account_extensions','{}'))
-    },false, headers)
+    },false, params)
     
 }
 
