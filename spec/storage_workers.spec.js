@@ -362,8 +362,10 @@ test('resync: поле длиннее limit — локальное значен�
 })
 
 // Внешнее ревью 2027-01: переполнение cloud-очеречи помечает то же поле при каждом успешном
-// флаше — без кулдауна resync штормит полными списками до дренажа всего поля
-test('resync: повторный запрос в пределах минуты игнорируется, после кулдауна список уходит снова', ()=>{
+// флаше — без кулдауна resync штормит полными списками до дренажа всего поля.
+// Запрос в окне кулдауна не теряется (cloud.resync уже снял dirty-флаг), а откладывается
+// до конца окна; повторные события не плодят таймеры — один pending на worker.
+test('resync: повторный запрос в кулдауне откладывается до конца окна, а не теряется', ()=>{
     start([])
     h.answer([])
 
@@ -375,15 +377,24 @@ test('resync: повторный запрос в пределах минуты �
 
     resync(1)
     resync(1)
+    resync(1) // внутри окна — только один pending-таймер
 
     expect(saves).toHaveBeenCalledTimes(1)
+    expect(worker.resync_timer).toBeTruthy()
 
-    vi.advanceTimersByTime(61 * 1000)
-    h.sent = []
+    vi.advanceTimersByTime(30 * 1000)
+    expect(saves).toHaveBeenCalledTimes(1) // ещё не время, save не дергается
 
-    resync(1)
+    vi.advanceTimersByTime(31 * 1000)
 
-    expect(saves).toHaveBeenCalledTimes(2)
+    expect(saves).toHaveBeenCalledTimes(2) // ровно один отложенный запуск по концу кулдауна
+    expect(worker.resync_timer).toBeFalsy()
+
+    vi.advanceTimersByTime(61 * 1000) // отложенный запуск обновил кулдаун — ждём его конец
+    h.sent = []                       // после обнуления — флущимся в чистый лог
+    resync(1) // кулдаун истёк — немедленный запуск (старое поведение)
+
+    expect(saves).toHaveBeenCalledTimes(3)
     vi.advanceTimersByTime(5000)
 
     expect(added()).toEqual(['1', '2', '3'])
