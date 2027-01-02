@@ -48,6 +48,13 @@ describe('orsay video player (аудит 2027-01 3.11)', ()=>{
         expect(video.textTracks[0].language).toBe('Неизвестный')
     })
 
+    // Внешнее ревью 2027-01: 2-буквенный код (4 hex цифры) оставлял хвостовой \0 из fromCharCode(NaN)
+    it('decodes 4-hex-digit (2-letter) codes without a trailing NUL', ()=>{
+        const {video, av} = setup()
+        av.getStreamLanguageInfo = ()=>0x7275 // 'ru'
+        expect(video.textTracks[0].language).toBe('ru')
+    })
+
     it('keeps the COMPONENT suffix on hls urls (dead isHls removal guard)', ()=>{
         const {video, av} = setup()
         video.load()

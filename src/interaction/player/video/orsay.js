@@ -189,8 +189,10 @@ function AVPlay(call_video) {
             let str1 = String.fromCharCode(parseInt(nHex.substring(0, 2), 16));
             let str2 = String.fromCharCode(parseInt(nHex.substring(2, 4), 16));
             let str3 = String.fromCharCode(parseInt(nHex.substring(4, 6), 16));
-            str = str1 + str2 + str3;
-            if (str === "\0\0\0") {
+            // Внешнее ревью 2027-01: у 2-буквенных кодов 3-й байт пустой → fromCharCode(NaN)='\0';
+            // хвост срезаем здесь, проверка "\0\0\0" его пропускала
+            str = (str1 + str2 + str3).replace(/\0/g, '');
+            if (str === "") {
                 str = "Неизвестный";
             }
         }
