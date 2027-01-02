@@ -123,7 +123,6 @@ function videocdn(component, _object){
     }
 
     function extractData(results){
-        network.timeout(20000)
 
         let movie = results.slice(0,1)[0]
 
@@ -190,7 +189,7 @@ function videocdn(component, _object){
                 get_links_wait = false
 
                 component.render().find('.online-prestige__scan-file').remove()
-            },false,{dataType: 'text'})
+            },false,{ timeout: 20000,dataType: 'text'})
         }
     }
 

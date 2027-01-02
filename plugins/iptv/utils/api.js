@@ -33,7 +33,6 @@ class Api{
 
             if(!account.token) return reject(Lampa.Lang.translate('account_login_failed'))
 
-            this.network.timeout(20000)
 
             this.network.native(url,(str)=>{
                 try{
@@ -78,7 +77,7 @@ class Api{
                 e.from_error = 'M3U Function (Failed to download file)'
                 
                 reject(e)
-            },false,{
+            },false,{ timeout: 20000,
                 dataType: 'text'
             })
         })
@@ -103,7 +102,6 @@ class Api{
 
     static m3uClient(url){
         return new Promise((resolve, reject)=>{
-            this.network.timeout(20000)
 
             this.network[window.god_enabled ? 'native' : 'silent'](url,(str)=>{
                 if (typeof str != 'string' || str.substr(0, 7).toUpperCase() !== "#EXTM3U") {
@@ -202,7 +200,7 @@ class Api{
                 e.from_error = 'M3UClient Function (Failed to load)'
 
                 reject(e)
-            },false,{
+            },false,{ timeout: 20000,
                 dataType: 'text'
             })
         })
@@ -269,14 +267,13 @@ class Api{
             let loadCUB = ()=>{
                 let id = Lampa.Storage.field('iptv_guide_custom') ? tvg_id : data.channel_id
                 
-                this.network.timeout(5000)
 
                 this.network.silent(this.api_url + 'program/'+data.channel_id+'/'+data.time + '?full=true',(result)=>{
                     DB.rewriteData('epg', id, result.program).finally(resolve.bind(resolve, result.program))
                 },(a)=>{
                     if(a.status == 500) DB.rewriteData('epg', id, []).finally(resolve.bind(resolve, []))
                     else reject()
-                })
+                }, null, {timeout: 5000})
             }
 
             let loadEPG = (id, call)=>{

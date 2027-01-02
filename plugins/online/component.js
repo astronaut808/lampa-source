@@ -175,7 +175,6 @@ function component(object){
         }
 
         const pillow = (a, c)=>{
-            network.timeout(1000*15)
 
             if(balanser !== 'videocdn'){
                 network.native('https://kinopoiskapiunofficial.tech/api/v2.1/films/search-by-keyword?keyword='+encodeURIComponent(query),(json)=>{
@@ -184,7 +183,7 @@ function component(object){
                     display(json)
                 },(a, c)=>{
                     this.empty(network.errorDecode(a,c))
-                },false,{
+                },false,{ timeout: 1000*15,
                     headers: {
                         'X-API-KEY': '2d55adfd-019d-4567-bbf7-67d503f61b5a'
                     }
@@ -198,19 +197,17 @@ function component(object){
         const letgo = (imdb_id)=>{
             let url_end = Lampa.Utils.addUrlComponent(url, imdb_id ? 'imdb_id=' + encodeURIComponent(imdb_id) : 'title='+encodeURIComponent(query))
 
-            network.timeout(1000*15)
             
             network.native(url_end,(json)=>{
                 if(json.data && json.data.length) display(json)
                 else{
                     network.native(Lampa.Utils.addUrlComponent(url, 'title='+encodeURIComponent(query)),display.bind(this),pillow.bind(this))
                 }
-            },pillow.bind(this))
+            },pillow.bind(this), null, {timeout: 1000*15})
         }
         
         network.clear()
 
-        network.timeout(1000*15)
 
         if(ignore_sources.indexOf(balanser) >= 0){
             display({
@@ -233,7 +230,7 @@ function component(object){
                 letgo(ttid.imdb_id)
             },(a, c)=>{
                 this.empty(network.errorDecode(a,c))
-            })
+            }, null, {timeout: 1000*15})
         }
         else{
             letgo()
