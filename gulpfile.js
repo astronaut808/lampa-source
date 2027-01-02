@@ -9,8 +9,7 @@ process.on('uncaughtException', function (err) {
 const { src, dest, series, parallel } = require('gulp');
 const { PassThrough } = require('stream');
 
-var concat         = require('gulp-concat'),
-    chokidar       = require('chokidar'),
+var chokidar       = require('chokidar'),
     uglify         = require('gulp-uglify-es').default,
     uglifycss      = require('gulp-uglifycss'),
     browser        = require('browser-sync').create(),
@@ -258,56 +257,8 @@ async function write_build_info(){
     )
 }
 
-function write_manifest(done){
-    var manifest = fs.readFileSync(srcFolder+'core/manifest.js', 'utf8')
-    var hash     = getFileHash(dstFolder + '/app.js')
-
-    var app_version = manifest.match(/app_version: '(.*?)',/)[1]
-    var css_version = manifest.match(/css_version: '(.*?)',/)[1]
-
-    var object = {
-        app_version: app_version,
-        css_version: css_version,
-        css_digital: parseInt(css_version.replace(/\./g,'')),
-        app_digital: parseInt(app_version.replace(/\./g,'')),
-        time: Date.now(),
-        hash: hash
-    }
-
-    console.log('assembly', object)
-
-    fs.writeFileSync(idxFolder+'github/assembly.json', JSON.stringify(object, null, 4))
-
-    done()
-}
-
-/** Публикуем для WEB платформы **/
-function public_task(path){
-    return src(dstFolder + '/app.min.js').pipe(dest(bulFolder+path));
-}
-
 function lang_task(){
     return src(srcFolder + '/lang/*.js').pipe(dest(pubFolder + '/lang'));
-}
-
-function public_webos(){
-    return public_task('webos/');
-}
-function public_tizen(){
-    return public_task('tizen/');
-}
-function public_github(){
-    return public_task('github/lampa/');
-}
-
-function index_webos(){
-    return src(idxFolder + '/webos/**/*').pipe(dest(bulFolder+'webos/'));
-}
-function index_tizen(){
-    return src(idxFolder + '/tizen/**/*').pipe(dest(bulFolder+'tizen/'));
-}
-function index_github(){
-    return src(idxFolder + '/github/**/*').pipe(dest(bulFolder+'github/lampa/'));
 }
 
 /** Сверяем файлы **/
@@ -319,15 +270,6 @@ function sync_task(path){
 
 function sync_web(){
     return sync_task('web/');
-}
-function sync_webos(){
-    return sync_task('webos/');
-}
-function sync_tizen(){
-    return sync_task('tizen/');
-}
-function sync_github(){
-    return sync_task('github/lampa/');
 }
 function sync_doc(){
     return src([idxFolder + 'doc/' + '**/*'])
@@ -391,32 +333,6 @@ function sass_task(){
         .pipe(autoprefixer(['last 100 versions', '> 1%', 'ie 8', 'ie 7', 'ios 6', 'android 4'], { cascade: true })) // Создаем префиксы
         .pipe(dest(pubFolder+'/css'))
         .pipe(browser.reload({stream: true}))
-}
-
-function uglify_task() {
-    let date      = new Date();
-    let full_date = date.getFullYear() + '-' +
-                    ('0' + (date.getMonth()+1)).slice(-2) + '-' +
-                    ('0' + date.getDate()).slice(-2) + ' ' +
-                    ('0' + date.getHours()).slice(-2) + ':' +
-                    ('0' + date.getMinutes()).slice(-2);
-
-    // Resolves when app.min.js is written; rejects if any stage of the chain errors.
-    return new Promise((resolve, reject) => {
-        let input  = src([dstFolder+'app.js'])
-        let minify = uglify()
-        let output = input
-            .on('error', reject)
-            .pipe(replace('{__APP_HASH__}', getFileHash(dstFolder + '/app.js'))).on('error', reject)
-            .pipe(replace('{__APP_BUILD__}', full_date)).on('error', reject)
-            .pipe(replace('{__BUILD_REVISION__}', buildRevision)).on('error', reject)
-            // .pipe(minify)
-            .pipe(concat('app.min.js')).on('error', reject)
-            .pipe(dest(dstFolder)).on('error', reject)
-
-        // minify.on('error', reject)
-        output.on('finish', resolve)
-    })
 }
 
 function test(done){
@@ -497,13 +413,8 @@ function buildDoc(done){
     done()
 }
 
-exports.pack_webos   = series(sync_webos, uglify_task, public_webos, index_webos);
-exports.pack_tizen   = series(sync_tizen, uglify_task, public_tizen, index_tizen);
-exports.pack_github  = series(sync_github, uglify_task, public_github, write_manifest, index_github);
-exports.pack_plugins = series(plugins);
-exports.test         = series(test);
-exports.build        = series(merge, plugins, sass_task, lang_task, sync_web, build_web_once, write_build_info);
+exports.test  = series(test);
+exports.build = series(merge, plugins, sass_task, lang_task, sync_web, build_web_once, write_build_info);
 exports.default = parallel(watch, browser_sync);
 exports.debug = series(enable_debug_mode, this.default)
 exports.doc = series(sync_doc, buildDoc)
-exports.write_manifest = series(write_manifest)
