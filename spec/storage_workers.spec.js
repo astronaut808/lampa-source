@@ -314,3 +314,31 @@ test('resync после переполнения очереди: весь спи
 
     expect(added()).toEqual(['1', '2', '3'])
 })
+
+// Внешнее ревью 2027-01: переполнение cloud-очеречи помечает то же поле при каждом успешном
+// флаше — без кулдауна resync штормит полными списками до дренажа всего поля
+test('resync: повторный запрос в пределах минуты игнорируется, после кулдауна список уходит снова', ()=>{
+    start([])
+    h.answer([])
+
+    ;['1', '2', '3'].forEach(mark)
+    vi.advanceTimersByTime(3000)
+
+    let resync = (profile)=>h.bus.worker_storage({type: 'resync', name: 'view', profile})
+    let saves = vi.spyOn(worker, 'save')
+
+    resync(1)
+    resync(1)
+
+    expect(saves).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(61 * 1000)
+    h.sent = []
+
+    resync(1)
+
+    expect(saves).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(5000)
+
+    expect(added()).toEqual(['1', '2', '3'])
+})

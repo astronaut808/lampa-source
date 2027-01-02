@@ -16,6 +16,7 @@ class WorkerArray{
         this.owner  = 0 // профиль, которому принадлежит текущий список, 0 — без аккаунта
         this.send_timers = {}
         this.send_rate   = { count: 0, reset: 0 }
+        this.resync_at   = 0 // кулдаун полной пересылки списка, внешнее ревью 2027-01
     }
 
     /**
@@ -147,6 +148,10 @@ class WorkerArray{
         // cloud-очередь переполнялась и выбросила изменения этого поля — отправляем весь текущий список заново
         Lampa.Listener.follow('worker_storage',(e)=>{
             if(e.type == 'resync' && e.name == this.field && e.profile == this.owner && this.ready() && Account.Permit.sync && Account.hasPremium()){
+                // Переполнение очереди помечает поле заново при каждом успешном флаше — без кулдауна штормит до дренажа всего списка
+                if(Date.now() - (this.resync_at || 0) < 60000) return
+                this.resync_at = Date.now()
+
                 this.data = Arrays.clone(this.empty)
 
                 this.save(Storage.cache(this.field, this.limit, Arrays.clone(this.empty)))
