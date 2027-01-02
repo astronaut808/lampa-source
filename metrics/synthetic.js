@@ -6,8 +6,8 @@ const https = require('https')
 
 const DEFAULT_INTERVAL = 60 * 1000
 const DEFAULT_TIMEOUT = 5000
-const DEFAULT_DNS_TARGETS = 'tmdb_images=image.tmdb.org,cub_api=apitmdb.cub.rip,cub=cub.rip'
-const DEFAULT_HTTP_TARGETS = 'lampa=http://lampa:8080/healthz,cub=https://cub.rip/'
+const DEFAULT_DNS_TARGETS = 'tmdb_images=image.tmdb.org,cub_api=apitmdb.cub.best,cub=cub.best,cub_black=cub.black'
+const DEFAULT_HTTP_TARGETS = 'lampa=http://lampa:8080/healthz,cub=https://cub.best/,cub_black=https://cub.black/'
 
 function number(value, fallback, minimum, maximum){
     value = Number(value)
