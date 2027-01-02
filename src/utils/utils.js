@@ -442,6 +442,54 @@ function putScriptAsync(items, complete, error, success, show_logs){
     for(let i = 0; i < items.length; i++) put(items[i])
 }
 
+let vendor_loaded  = {}
+let vendor_pending = {}
+let vendor_failed  = {}   // после неудачи — cooldown 5 минут (не вся сессия): без шторма запросов при .mpd-переключениях, но преходящий сбой восстанавливается
+
+/**
+ * Адрес вендорской библиотеки: локальный ./vender или github-зеркало для file:/chrome-extension
+ * @param {string} lib - путь вида 'dash/dash.js'
+ */
+function vendorUrl(lib){
+    return window.location.protocol == 'file:' || window.location.href.indexOf('chrome-extension') > -1 ? Manifest.github_lampa + 'vender/' + lib : './vender/' + lib
+}
+
+/**
+ * Ленивая загрузка вендорской библиотеки по первому требованию (dash, qrcode, ...).
+ * Скрипт инжектится один раз; ожидающие колбэки получают управление после загрузки
+ * или ошибки — сама библиотека при этом может остаться недоступной.
+ * Неудача запоминается с cooldown 5 минут: повторные вызовы внутри окна сразу отдают callback.
+ * @param {string} lib - путь вида 'dash/dash.js'
+ * @param {function} callback
+ */
+function ensureLib(lib, callback){
+    if(vendor_loaded[lib] || (vendor_failed[lib] && Date.now() - vendor_failed[lib] < 5 * 60000)){
+        callback()
+        return
+    }
+
+    if(vendor_pending[lib]){
+        vendor_pending[lib].push(callback)
+        return
+    }
+
+    vendor_pending[lib] = [callback]
+
+    function settle(success){
+        let pending = vendor_pending[lib]
+            delete vendor_pending[lib]
+
+        if(success) vendor_loaded[lib] = true
+        else vendor_failed[lib] = Date.now()
+
+        pending.forEach(cb=>cb())
+    }
+
+    putScriptAsync([vendorUrl(lib)], null,
+        ()=>settle(false),
+        ()=>settle(true))
+}
+
 function putScriptOfMirrors(items, complete, error, success, show_logs){
     let mirrors = (Lampa.Manifest && Lampa.Manifest.cub_mirrors_allowed) || []
     let l = typeof show_logs !== 'undefined' ? show_logs : true
@@ -1025,21 +1073,27 @@ function extendItemsParams(items, params = {}, replace = false){
 }
 
 function qrcode(text, element, error){
-    try{
-        let qr = window.qrcode(0, 'H')
-            qr.addData(text, 'Byte')
-            qr.make()
+    function draw(){
+        try{
+            let qr = window.qrcode(0, 'H')
+                qr.addData(text, 'Byte')
+                qr.make()
 
-        if(element instanceof jQuery) element = element[0]
+            if(element instanceof jQuery) element = element[0]
 
-        element.innerHTML = qr.createSvgTag({ 
-            cellSize: 8,
-            margin: 10
-        })
+            element.innerHTML = qr.createSvgTag({ 
+                cellSize: 8,
+                margin: 10
+            })
+        }
+        catch(e){
+            error && error(e)
+        }
     }
-    catch(e){
-        error && error(e)
-    }
+
+    // библиотека qrcode больше не грузится на старте — инжект по первому вызову, отрисовка откладывается
+    if(window.qrcode) draw()
+    else ensureLib('qrcode/qrcode.js', draw)
 }
 
 function onceInit(func){
@@ -1159,6 +1213,8 @@ export default {
     putScript,
     putScriptAsync,
     putScriptOfMirrors,
+    vendorUrl,
+    ensureLib,
     putStyle,
     clearTitle,
     cardImgBackground,

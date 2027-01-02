@@ -8,7 +8,8 @@ window.LampaRuntimeConfig = Object.freeze({
     playerSuspendOnScreensaverEnabled: false,
     builtinAdsEnabled: false,
     shotsEnabled: false,
-    trailersEnabled: true,
+    servicesPluginsEnabled: false,
+    trailersEnabled: false,
     vidaa4kEnabled: false,
     vidaaBufferEnabled: false,
     vidaaRecoveryEnabled: false,
@@ -16,5 +17,6 @@ window.LampaRuntimeConfig = Object.freeze({
     postPlaybackReactionsEnabled: false,
     cubWatchHistoryEnabled: true,
     progressiveCardEnabled: true,
-    fastStartupEnabled: true
+    fastStartupEnabled: true,
+    region: 'auto'
 })

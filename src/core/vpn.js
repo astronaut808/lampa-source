@@ -4,6 +4,7 @@ import Storage from './storage/storage'
 import Arrays from '../utils/arrays'
 import Utils from '../utils/utils'
 import TMDBProxy from './tmdb/proxy'
+import CustomConfig from '../custom/config'
 
 /**
  * Короче, постоянно пишут (почему нет картинок?)
@@ -13,7 +14,35 @@ import TMDBProxy from './tmdb/proxy'
 let network = new Request()
 let response_code = 'ru'
 
+// LAMPA_REGION — фиксированный код страны без гео-запроса: любое значение кроме 'auto'
+// берется как есть (trim/lowercase); значение из од пробелов становится falsy —
+// это эквивалент 'auto', поедет сетевой путь (через RuntimeConfig.region || 'auto' пусто тут и не бывает)
+let fixed_code = CustomConfig.region != 'auto' ? (CustomConfig.region + '').trim().toLowerCase() : null
+let proxy_launched = false
+
+function apply_fixed_region(){
+    response_code = fixed_code
+
+    // Для совместимости с Manifest.cub_domain
+    window.vpn_region = response_code
+
+    if((fixed_code == 'ru' || fixed_code == 'by') && !window.lampa_settings.disable_features.install_proxy && !proxy_launched){
+        proxy_launched = true
+
+        console.log('VPN', 'launch TMDB Proxy')
+
+        TMDBProxy.init()
+    }
+}
+
 function region(call){
+    // LAMPA_REGION важнее lampa_settings.geo — без кэша Storage и сети
+    if(fixed_code){
+        apply_fixed_region()
+
+        return call && call(fixed_code)
+    }
+
     if(!window.lampa_settings.geo) return call && call(response_code)
     
     let reg = Storage.get('region','{}')
@@ -61,6 +90,13 @@ let extract = (call, error)=>{
 }
 
 function task(call){
+    // LAMPA_REGION важнее lampa_settings.geo
+    if(fixed_code){
+        apply_fixed_region()
+
+        return call && call()
+    }
+
     if(!window.lampa_settings.geo) return call && call()
 
     extract((country)=>{

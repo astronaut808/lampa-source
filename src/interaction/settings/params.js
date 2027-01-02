@@ -771,10 +771,14 @@ select('video_quality_default',{
 },'1080')
 
 
-select('player_launch_trailers',{
+// youtube-трейлеры работают только Android-intent'ом — веб-движок удалён из сборки
+let trailers_select = {
     'inner': '#{settings_param_player_inner}',
-    'youtube': 'YouTube',
-},'inner')
+}
+
+if(Platform.is('android')) trailers_select['youtube'] = 'YouTube'
+
+select('player_launch_trailers', trailers_select, 'inner')
 
 let mirrors_select = {}
 

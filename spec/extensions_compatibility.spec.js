@@ -94,16 +94,16 @@ describe('extensions privacy and compatibility', ()=>{
         expect(line.append.mock.calls.map(([item])=>item.id)).toEqual([1, 2, 3, 4, 5])
     })
 
-    it.each(['localhost', '192.168.1.101', 'lampa.astro.home'])('does not auto-load Engineer or Shots at %s and retains eager media libraries', hostname=>{
+    it.each(['localhost', '192.168.1.101', 'lampa.astro.home'])('does not auto-load Engineer or Shots at %s and keeps only hls eager', hostname=>{
         const include = vi.fn()
         const CustomConfig = loadBrowserModule('src/custom/config.js', {window: {}})
         const Libs = loadBrowserModule('src/services/libs.js', {
             CustomConfig, Manifest: {cub_domain: 'cub.example'},
             window: {location: {hostname, protocol: 'http:', href: 'http://' + hostname}, lampa_settings: {services: false}},
-            Utils: {protocol: ()=> 'http://', putScriptAsync: include}
+            Utils: {protocol: ()=> 'http://', putScriptAsync: include, vendorUrl: lib=> './vender/' + lib}
         })
         Libs.init()
         expect(include).toHaveBeenCalledOnce()
-        expect(include.mock.calls[0][0]).toEqual(['./vender/hls/hls.js', './vender/dash/dash.js', './vender/qrcode/qrcode.js'])
+        expect(include.mock.calls[0][0]).toEqual(['./vender/hls/hls.js'])
     })
 })

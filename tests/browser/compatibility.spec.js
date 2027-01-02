@@ -32,8 +32,6 @@ async function boot(page, {vidaa = false, telemetry = false, achievements = fals
         if(local && url.pathname === '/runtime-config.js' && (telemetry || achievements || presence || typeof contentFiltering === 'boolean' || typeof trailersEnabled === 'boolean')){
             return route.fulfill({contentType:'application/javascript',body:'window.LampaRuntimeConfig=' + JSON.stringify({cubTelemetryEnabled:telemetry,cubAchievementsEnabled:achievements,cubPresenceEnabled:presence,builtinAdsEnabled:false,kinopoiskEnabled:false,contentFilteringEnabled:contentFiltering,trailersEnabled,shotsEnabled:false,seasonalEventsEnabled:false,postPlaybackReactionsEnabled:false})})
         }
-        if(local && url.pathname === '/plugins_black_list.json') return json([])
-        if(local && url.pathname === '/plugins/modification.js') return route.fulfill({contentType:'application/javascript',body:''})
         if(local) return route.continue()
         if(url.pathname.startsWith('/3/')){
             if(/\/credits$/.test(url.pathname)) return json({cast:[],crew:[]})
@@ -416,8 +414,7 @@ test('VIDAA HLS diagnostics show measured rates and remember the next engine wit
 
 // Волна 1 (аудит 2027-01): обязательные e2e-кейсы поверх boot()-харнесса.
 // (i) сокет-терминал: пустой сохранённый код доступа не должен активировать ответ серверу
-// (e98c9c05); (ii) /watch на CUB только при включённой телеметрии (dec290f2);
-// (iii) public/youtube.html обязан отдаваться из собранного образа (regression gulp sync_web).
+// (e98c9c05); (ii) /watch на CUB только при включённой телеметрии (dec290f2).
 test('socket terminal ignores an empty saved access code but answers a matching eval',async({page})=>{
     const s=await boot(page,{socket:true,telemetry:false})
     await expect.poll(()=>s.frames.some(frame=>frame.method==='start')).toBe(true)
@@ -450,10 +447,4 @@ test('history add with telemetry disabled makes no CUB watch request',async({pag
     expect(await page.evaluate(()=>Lampa.Favorite.get({type:'history'}).some(c=>c.id==101))).toBe(true)
     expect(s.requests.filter(url=>/\/watch\?id=/.test(url))).toEqual([])
     expect(s.errors).toEqual([])
-})
-
-test('built image serves the YouTube bridge page',async({page})=>{
-    const response=await page.request.get('/youtube.html?bridgeId=fixture-bridge&videoId=test')
-    expect(response.status()).toBe(200)
-    expect(await response.text()).toContain('YouTube Bridge')
 })

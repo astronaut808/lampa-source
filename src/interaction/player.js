@@ -277,8 +277,6 @@ function init(){
 
         // Упрощенный интерфейс для IPTV
         html.toggleClass('tv', Boolean(data.tv))
-        // Интерфейс для YouTube
-        html.toggleClass('youtube', Boolean(data.url.indexOf('youtube.com') >= 0))
 
         Storage.set('player_subs_shift_time', '0')
 

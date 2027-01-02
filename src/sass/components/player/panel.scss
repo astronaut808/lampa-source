@@ -551,13 +551,6 @@ body.true--mobile .player-panel{
     }
 }
 
-.player.youtube{
-    .player-video__loader,
-    .player-panel__settings{
-        display: none !important;
-    }
-}
-
 .player.iptv .player-panel{
     &__body{
         > div{

@@ -16,7 +16,6 @@ import Panel from './panel'
 import Utils from '../../utils/utils'
 import DeviceInput from '../device_input'
 import Orsay from './video/orsay'
-import YouTube from './youtube'
 import TV from './iptv'
 import Controller from '../../core/controller'
 import Player from '../player'
@@ -161,12 +160,6 @@ function init(){
 
             if(video.resize) video.resize()
         }
-    })
-
-    Tube.register({
-        name: 'YouTube',
-        verify: (src) => src.indexOf('youtube.com') >= 0 || src.indexOf('youtu.be') >= 0,
-        create: YouTube
     })
 
     Segments.listener.follow('skip', (e) => {
@@ -719,10 +712,25 @@ function loader(status){
 
     create()
 
-    if(/\.mpd/.test(src) && typeof dashjs !== 'undefined'){
-        diagnostic('engine', {engine: 'dash.js'})
-        if(!current()) return
-        DashStream.create(src, video, { load })
+    if(/\.mpd/.test(src)){
+        const use_dash = ()=>{
+            if(!current()) return
+
+            if(typeof dashjs !== 'undefined'){
+                diagnostic('engine', {engine: 'dash.js'})
+                DashStream.create(src, video, { load })
+            }
+            else{
+                diagnostic('engine', {engine: 'native'})
+                load(src)
+            }
+        }
+
+        // dash.js больше не грузится на старте — первый .mpd запускает ленивую загрузку
+        if(typeof dashjs !== 'undefined') use_dash()
+        else Utils.ensureLib('dash/dash.js', use_dash)
+
+        return
     }
     else if(/\.m3u8/.test(src)){
         if(navigator.userAgent.toLowerCase().indexOf('maple') > -1) src += '|COMPONENT=HLS'

@@ -156,7 +156,7 @@ function anyOpened(){
         windowTop() ||
         $('body').hasClass('settings--open') ||
         $('body').hasClass('selectbox--open') ||
-        $('.modal,.youtube-player,.player,.search-box,.search,.console').length
+        $('.modal,.player,.search-box,.search,.console').length
     )
 }
 
