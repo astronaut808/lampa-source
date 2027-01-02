@@ -96,7 +96,8 @@ function merge() {
           // and {__APP_HASH__}/{__APP_BUILD__}/{__BUILD_REVISION__} survive as string literals for later replacement.
           // uglify() errors are rejected explicitly so a minify failure fails the task instead of silently skipping.
           // Debug (watch) skips minify to keep inline sourcemaps usable.
-          .pipe((isDebugEnabled ? new PassThrough() : uglify()).on('error', reject))
+          // debug-ветка: поток после buffer() объектный (vinyl File), Plain PassThrough бросает ERR_INVALID_ARG_TYPE на chunk=File
+          .pipe((isDebugEnabled ? new PassThrough({objectMode: true}) : uglify()).on('error', reject))
           // Where to send the output file
           .pipe(dest(dstFolder)).on('error', reject)
           .on('finish', resolve)
