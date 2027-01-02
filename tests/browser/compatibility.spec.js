@@ -277,7 +277,9 @@ test('reserved settings survive reload, a local replacement and erase',async({pa
     await reloadedCatalog(page)
     expect(await page.evaluate(key=>Lampa.Storage.get(key),key)).toEqual(saved)
     await page.evaluate(key=>Lampa.Storage.set(key,{updated:true}),key)
-    await expect.poll(()=>page.evaluate(key=>Lampa.Cache.getData('storage',key),key)).toBe(null)
+    // IDB-first (5bb5b3d1): успешная локальная запись ОБНОВЛЯЕТ авторитетную строку, а не вытесняет её;
+    // стирание строки остаётся только за erase() — ниже он и проверен на null
+    await expect.poll(()=>page.evaluate(key=>Lampa.Cache.getData('storage',key),key)).toBe('{"updated":true}')
     await reloadedCatalog(page)
     expect(await page.evaluate(key=>Lampa.Storage.get(key),key)).toEqual({updated:true})
     await overflowingPreference(page,key,{eraseFromReserve:true})
@@ -297,6 +299,35 @@ test('cache cleanup keeps reserved preferences in real IndexedDB',async({page})=
     await page.evaluate(()=>Lampa.Cache.clearAll(['storage']))
     await reloadedCatalog(page)
     expect(await page.evaluate(key=>Lampa.Storage.get(key),key)).toEqual(saved)
+    expect(s.errors).toEqual([])
+})
+
+test('request cache older than 30 days is pruned on start, non-matching and fresh entries survive',async({page})=>{
+    const s=await boot(page)
+    const stale=Date.now()-31*864e5
+
+    // писатели db.js всегда ставят time сами — просроченную запись кладём напрямую в 'other'
+    await page.evaluate(stale=>new Promise((resolve,reject)=>{
+        const open=indexedDB.open('lampa_cache',7)
+        open.onerror=()=>reject(open.error||new Error('open failed'))
+        open.onsuccess=()=>{
+            const db=open.result,transaction=db.transaction(['other'],'readwrite'),store=transaction.objectStore('other')
+            store.put({key:'request_e2e_stale',value:'gone',time:stale})
+            store.put({key:'request_e2e_fresh',value:'kept',time:Date.now()})
+            store.put({key:'account_bookmarks_e2e_probe',value:'kept',time:stale})
+            transaction.oncomplete=()=>{db.close();resolve()}
+            transaction.onabort=()=>reject(transaction.error||new Error('put aborted'))
+        }
+    }),stale)
+
+    await reloadedCatalog(page)
+
+    const read=key=>page.evaluate(key=>Lampa.Cache.getData('other',key),key)
+
+    // prune (039fa5dc) — fire-and-forget после открытия базы на старте; ждём фактического удаления
+    await expect.poll(()=>read('request_e2e_stale'),{timeout:15000}).toBeNull()
+    expect(await read('request_e2e_fresh')).toBe('kept')
+    expect(await read('account_bookmarks_e2e_probe')).toBe('kept')
     expect(s.errors).toEqual([])
 })
 
