@@ -81,6 +81,11 @@ function init(){
             'android': 'Android'
         }, 'android')
 
+        select('player_launch_trailers', {
+            'inner': '#{settings_param_player_inner}',
+            'youtube': 'YouTube',
+        }, 'inner')
+
         trigger('internal_torrclient', false)
     }
     else if(Platform.desktop() && !Platform.macOS()){
@@ -771,14 +776,11 @@ select('video_quality_default',{
 },'1080')
 
 
-// youtube-трейлеры работают только Android-intent'ом — веб-движок удалён из сборки
-let trailers_select = {
+// youtube-трейлеры — только Android-intent (веб-движок удалён); опция добавляется в init():
+// Platform.is на уровне модуля попадает в цикл storage→params→platform и рвёт весь бандл на старте
+select('player_launch_trailers',{
     'inner': '#{settings_param_player_inner}',
-}
-
-if(Platform.is('android')) trailers_select['youtube'] = 'YouTube'
-
-select('player_launch_trailers', trailers_select, 'inner')
+},'inner')
 
 let mirrors_select = {}
 
