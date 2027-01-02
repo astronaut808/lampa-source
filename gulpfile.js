@@ -7,6 +7,7 @@ process.on('uncaughtException', function (err) {
 
 
 const { src, dest, series, parallel } = require('gulp');
+const { PassThrough } = require('stream');
 
 var concat         = require('gulp-concat'),
     chokidar       = require('chokidar'),
@@ -52,6 +53,8 @@ var docFolder = './build/doc/';
 var isDebugEnabled = false;
 
 function merge() {
+    // shortcut: no browserslist/.browserslistrc pins targets, so preset-env emits ES5 (safe for 2016-era TV WebViews);
+    // if a browserslist config is ever added, output silently becomes ES6+ — pin `targets` explicitly before that.
     let plugins = [babel({
         babelHelpers: 'bundled',
         presets: ['@babel/preset-env']
@@ -90,8 +93,12 @@ function merge() {
           // Name of the output file.
           .pipe(source('app.js')).on('error', reject)
           .pipe(buffer()).on('error', reject)
-          //.pipe(uglify())
           .pipe(replace(/return kIsNodeJS/g, "return false")).on('error', reject)
+          // Minify here (not in build_web_once): the kIsNodeJS replace above must see pre-mangle text,
+          // and {__APP_HASH__}/{__APP_BUILD__}/{__BUILD_REVISION__} survive as string literals for later replacement.
+          // uglify() errors are rejected explicitly so a minify failure fails the task instead of silently skipping.
+          // Debug (watch) skips minify to keep inline sourcemaps usable.
+          .pipe((isDebugEnabled ? new PassThrough() : uglify()).on('error', reject))
           // Where to send the output file
           .pipe(dest(dstFolder)).on('error', reject)
           .on('finish', resolve)
