@@ -391,6 +391,9 @@ function putScript(items, complete, error, success, show_logs){
 }
 
 function putScriptAsync(items, complete, error, success, show_logs){
+    // пустой список — complete сразу: иначе загрузчик (Plugins.load без плагинов) висит до страховочного таймера app.js
+    if(!items.length) return complete && complete()
+
     let p = 0
     let l = typeof show_logs !== 'undefined' ? show_logs : true;
 

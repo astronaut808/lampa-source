@@ -195,4 +195,58 @@ describe('plugins bootstrap without missing local files', ()=>{
         expect(Plugins.awaits()).toEqual([])
         expect(Plugins.awaits().concat(silent).join()).not.toContain('modification.js')
     })
+
+    // загрузка реального Utils с мокнутыми браузерными границами (as в блоке ensureLib)
+    function loadRealUtils(){
+        return loadBrowserModule('src/utils/utils.js', {
+            window: {location: {protocol: 'http:', href: 'http://lampa.test/'}},
+            document: {
+                createElement: ()=>({setAttribute(name, value){ this[name] = value }}),
+                body: {appendChild(){}}
+            },
+            Manifest: {github_lampa: 'https://yumata.github.io/lampa/', cub_domain: 'cub.example'},
+            Lampa: {Manifest: {cub_domain: 'cub.example'}},
+            jQuery: class {},
+            console: {log: vi.fn(), warn: vi.fn(), error: vi.fn()},
+            setTimeout: ()=>0, clearTimeout: ()=>{},
+        })
+    }
+
+    it('putScriptAsync on an empty list calls complete once (no error/success)', ()=>{
+        const Utils = loadRealUtils()
+        const complete = vi.fn(), error = vi.fn(), success = vi.fn()
+
+        Utils.putScriptAsync([], complete, error, success)
+
+        expect(complete).toHaveBeenCalledTimes(1)
+        expect(error).not.toHaveBeenCalled()
+        expect(success).not.toHaveBeenCalled()
+    })
+
+    it('Plugins.load without awaits fires the callback without waiting for the 5s fallback timer', ()=>{
+        const Utils = loadRealUtils()
+        const Status = loadBrowserModule('src/utils/status.js', {})
+        const Storage = {get: (k, f)=>k == 'plugins' ? [] : f, set: vi.fn(), field: ()=>''}
+        const Plugins = loadBrowserModule('src/core/plugins.js', {
+            Request: class { silent(url, success, fail){ fail() } },
+            Status, Storage,
+            Utils: {
+                protocol: ()=> 'https://',
+                addUrlComponent: u=>u,
+                rewriteIfHTTPS: u=>u,
+                putScriptAsync: Utils.putScriptAsync
+            },
+            Manifest: {cub_domain: 'cub.example'},
+            Account: {Api: {plugins: cb=>cb([])}, Permit: {access: false}},
+            window: {lampa_settings: {plugins_use: true, disable_features: {}}},
+            console: {log: vi.fn(), warn: vi.fn(), error: vi.fn()},
+        })
+        const loaded = vi.fn()
+
+        expect(Plugins.awaits()).toEqual([])
+
+        Plugins.load(loaded)
+
+        expect(loaded).toHaveBeenCalledTimes(1)
+    })
 })
