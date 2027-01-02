@@ -46,6 +46,8 @@ async function boot(page, {vidaa = false, telemetry = false, achievements = fals
             return json({results:[movie],page:1,total_pages:1,total_results:1})
         }
         if(url.pathname.includes('/api/plugins/blacklist')) return json([])
+        // src/services/lgbt.js делает lgbt.forEach — без заглушки прилетает объект-дефолт и pageerror (e.forEach is not a function)
+        if(url.pathname.endsWith('/lgbt.json')) return json([])
         if(url.pathname.includes('/api/reactions/') || url.pathname.includes('/metadata')){
             if(optionalDelay) await new Promise(resolve=>setTimeout(resolve, optionalDelay))
             if(page.isClosed()) return
