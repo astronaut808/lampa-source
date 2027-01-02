@@ -10,6 +10,7 @@ describe('youtube bridge wait cap (аудит 2027-01 3.2a)', ()=>{
         const created = []
         const messages = []
         const timeouts = []
+        const posts = []
 
         const calls = {find: [], text: [], addClass: [], removeClass: []}
 
@@ -23,7 +24,8 @@ describe('youtube bridge wait cap (аудит 2027-01 3.2a)', ()=>{
         }
 
         class FakeFrame{
-            constructor(){ created.push(this); this.style = {} }
+            // как в браузере: contentWindow существует сразу после append, не только после load
+            constructor(){ created.push(this); this.style = {}; this.contentWindow = {postMessage: m=>posts.push(m)} }
             setAttribute(){}
         }
 
@@ -46,7 +48,7 @@ describe('youtube bridge wait cap (аудит 2027-01 3.2a)', ()=>{
         video.src = 'https://youtube.com/watch?v=test'
         video.load()
 
-        return {video, created, messages, timeouts, calls,
+        return {video, created, messages, timeouts, calls, posts,
             bridgeId: created[0].src.match(/bridgeId=([^&]+)/)[1]}
     }
 
@@ -86,6 +88,28 @@ describe('youtube bridge wait cap (аудит 2027-01 3.2a)', ()=>{
 
         expect(posts).toEqual([{bridgeId: s.bridgeId, type: 'init', data: {volume: 100}}])
         expect(s.calls.removeClass).not.toContain('hide')
+    })
+
+    // Внешнее ревью round 3 (#8): гонка при раннем bridgeReady — мост (remote/widget) шлёт
+    // bridgeReady до родительского frame.onload; тик waitFrame между ними помечал init_sent,
+    // postToFrame молча терял init (frameWindow был null) и громкость терялась до ручного изменения.
+    // Порядок onload → bridgeReady (тест выше) остаётся неизменным.
+    it('posts init exactly once with current volume when bridgeReady arrives before the load event', ()=>{
+        const s = setup()
+
+        s.video.volume = 0.4 // громкость задана до готовности моста
+
+        s.messages[0]({data: {bridgeId: s.bridgeId, type: 'bridgeReady'}})
+
+        // тик waitFrame между bridgeReady и load — раньше именно он «съедал» init
+        const i = s.timeouts.findIndex(t => t.ms === 50)
+        s.timeouts.splice(i, 1)[0].fn()
+
+        s.created[0].onload()
+
+        // init ровно один раз и с текущей громкостью (40), без двойной отправки после load
+        expect(s.posts.filter(p => p.type === 'init'))
+            .toEqual([{bridgeId: s.bridgeId, type: 'init', data: {volume: 40}}])
     })
 
     // Внешнее ревью 2027-01: мост, дошедший уже после кап-оверлея, должен получать init с громкостью

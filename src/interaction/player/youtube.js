@@ -228,6 +228,14 @@ function YouTube(call_video){
         }
 
         object.find('.player-video__youtube-player').empty().append(frame)
+
+        // Внешнее ревью round 3 (#8): bridgeReady может прийти до родительского onload — окно
+        // доступно сразу после append, иначе waitFrame «съест» init с пустым frameWindow.
+        // onload выше оставляем как резервник (перезапись тем же окном безвредна).
+        try{
+            frameWindow = frame.contentWindow
+        }
+        catch(e){}
     }
 
     Object.defineProperty(video, 'src', {
