@@ -88,6 +88,29 @@ describe('youtube bridge wait cap (аудит 2027-01 3.2a)', ()=>{
         expect(s.calls.removeClass).not.toContain('hide')
     })
 
+    // Внешнее ревью 2027-01: мост, дошедший уже после кап-оверлея, должен получать init с громкостью
+    it('posts init when bridgeReady arrives after the wait cap expired', ()=>{
+        const s = setup()
+
+        // прожигаем весь бюджет — цикл уже сдался и таймеров 50мс не осталось
+        let waits = 0
+        for(;;){
+            const i = s.timeouts.findIndex(t => t.ms === 50)
+            if(i < 0) break
+            if(++waits > 400) throw new Error('waitFrame никогда не останавливается')
+            s.timeouts.splice(i, 1)[0].fn()
+        }
+        expect(s.timeouts.filter(t => t.ms === 50)).toHaveLength(0)
+
+        const posts = []
+        s.created[0].contentWindow = {postMessage: m=>posts.push(m)}
+        s.created[0].onload()
+
+        s.messages[0]({data: {bridgeId: s.bridgeId, type: 'bridgeReady'}})
+
+        expect(posts).toEqual([{bridgeId: s.bridgeId, type: 'init', data: {volume: 100}}])
+    })
+
     it('hides the wait-cap overlay when a late-but-successful statePlaying arrives', ()=>{
         const s = setup()
 

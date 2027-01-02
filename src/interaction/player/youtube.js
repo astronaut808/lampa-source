@@ -31,6 +31,7 @@ function YouTube(call_video){
     let frame = null
     let frameWindow = null
     let frameReady = false
+    let init_sent = false
 
     const bridgeId = 'yt_' + Math.random().toString(36).slice(2)
 
@@ -111,6 +112,14 @@ function YouTube(call_video){
 
         if(type === 'bridgeReady'){
             frameReady = true
+
+            // Внешнее ревью 2027-01: мост мог дожить уже после выхода waitFrame — init шлём здесь,
+            // а не только в цикле; до frame.onload окно ещё нет, тогда дозашлёт цикл
+            if(frameWindow && !init_sent){
+                init_sent = true
+                postToFrame('init', { volume })
+            }
+
             return
         }
 
@@ -353,7 +362,12 @@ function YouTube(call_video){
                     return
                 }
 
-                postToFrame('init', { volume })
+                // Внешнее ревью 2027-01: основной путь отправки init — обработчик bridgeReady;
+                // здесь запасной вариант на случай гонки (мост успел прислать до frame.onload)
+                if(!init_sent){
+                    init_sent = true
+                    postToFrame('init', { volume })
+                }
             }
 
             waitFrame()
