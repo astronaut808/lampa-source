@@ -656,6 +656,26 @@ suite('restore', ()=>{
         expect(await Storage.restore('name', 'new')).toBe(true)
         expect(cache.rows.name.value).toBe('new')
     })
+
+    // внешнее ревью 2027-01: LS-зеркало живо, IDB лёг — для пользователя значение
+    // переживёт рестарт (сверка task()), но вызывающий получал false
+    test('live LS mirror with a dead IndexedDB counts as a saved restore', async ()=>{
+        await start()
+
+        cache.fail = true
+
+        expect(await Storage.restore('name', 'new')).toBe(true)
+        expect(local.getItem('name')).toBe('new')
+    })
+
+    test('both stores failed still reports false', async ()=>{
+        await start()
+
+        local.limit = 0
+        cache.fail = true
+
+        expect(await Storage.restore('name', 'new')).toBe(false)
+    })
 })
 
 suite('storage mutation and hydration races',()=>{

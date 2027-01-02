@@ -527,17 +527,21 @@ function keys(){
 function restore(name, value){
     let write = value + ''
     let saved = writeReserve(name, write)
+    let ls_ok = false
 
     try{
         window.localStorage.setItem(name, write)
         changed(name)
         localRevisions[name] = revisions[name]
+        ls_ok = true
     }
     catch(e){}
 
     delete readed[name]
 
-    return saved
+    // LS-зеркало живо, а IDB лёг: значение переживёт рестарт (сверка task()), считаем успехом;
+    // синхронная ветка LS гарантированно исполняется раньше резолва saved
+    return saved.then(ok => ok || ls_ok)
 }
 
 /**
