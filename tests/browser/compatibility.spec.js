@@ -5,7 +5,7 @@ const movie = {id: 101, title: 'Smoke movie', original_title: 'Smoke movie', ove
     poster_path: '/poster.svg', backdrop_path: null, genre_ids: [18], adult: false}
 const profileName = '<fixture-name>Viewer</fixture-name>'
 const achievementsTraffic = /\/api\/(?:achievements\/|history\/finish(?:[/?]|$)|friends\/achievements(?:[/?]|$))/
-const forbidden = /\/api\/metric\/|\/api\/kinopoisk\/list|\/api\/extensions\/install|\/api\/ad\/|personal\.lampa|google-analytics\.com|googletagmanager\.com|\/plugin\/(shots|engineer|halloween|black-friday|snow|new-year|womens-day)(?:[/?]|$)/
+const forbidden = /\/api\/metric\/|\/api\/kinopoisk\/list|\/api\/extensions\/install|\/api\/ad\/|personal\.lampa|google-analytics\.com|googletagmanager\.com|\/plugin\/(shots|engineer|halloween|black-friday|snow|new-year|womens-day|sport|tsarea)(?:[/?]|$)/
 
 async function boot(page, {vidaa = false, telemetry = false, achievements = false, presence = false, socket = false, detailsStatus = 200, optionalDelay = 0, detailsDelay = 0, contentFiltering, trailersEnabled, includeTrailer = false, adultFlags = {}} = {}){
     const requests = [], errors = [], frames = []
@@ -149,15 +149,15 @@ test('a 404 details response ends loading instead of leaving a spinner', async({
     expect(s.errors).toEqual([])
 })
 
-for(const disabled of [false,true]){
-    test('card opens with trailers '+(disabled?'disabled':'enabled by default'),async({page})=>{
-        const s=await boot(page,{trailersEnabled:disabled ? false : undefined,includeTrailer:true})
+for(const mode of ['default','enabled','disabled']){
+    test('card opens with trailers '+mode,async({page})=>{
+        const s=await boot(page, mode==='default' ? {includeTrailer:true} : {trailersEnabled:mode==='enabled',includeTrailer:true})
         await page.locator('.card').first().click()
         await expect(page.locator('.full-start-new__title')).toHaveText('Smoke movie')
         await expect(page.locator('.activity__loader:visible')).toHaveCount(0)
         const videos=s.requests.filter(url=>/\/3\/movie\/101\/videos(?:\?|$)/.test(url))
-        expect(videos).toHaveLength(disabled?0:1)
-        await expect(page.locator('.full-start-new .view--trailer')).toHaveCount(disabled?0:1)
+        expect(videos).toHaveLength(mode==='enabled'?1:0)
+        await expect(page.locator('.full-start-new .view--trailer')).toHaveCount(mode==='enabled'?1:0)
         await page.evaluate(()=>Lampa.Activity.back())
         await expect(page.locator('.card__title').filter({hasText:'Smoke movie'}).first()).toBeVisible()
         expect(s.errors).toEqual([])
