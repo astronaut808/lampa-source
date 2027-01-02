@@ -1,5 +1,6 @@
 import {beforeEach, expect, suite, test, vi} from 'vitest'
 import Cache from '../src/utils/cache'
+import Noty from '../src/interaction/noty'
 
 const cache = vi.hoisted(()=>({ rows: {}, fail: false, delayedRead: null, pendingWrites: null }))
 
@@ -507,6 +508,84 @@ suite('clear', ()=>{
 
         expect(()=> clear(false)).not.toThrow()
         expect(local.getItem('online_big')).toBe('')
+    })
+
+    // внешнее ревью 2027-01: раньше full clear перезагружался слепым setTimeout(3000) независимо от
+    // исхода clearTable — при отказе/зависании IDB данные воскресали из резервных строк
+    test('full clear: reload only after clearTable resolves', async ()=>{
+        await start()
+
+        let reload = vi.spyOn(window.location, 'reload')
+        let clearTable = vi.spyOn(Cache, 'clearTable').mockImplementation(()=>Promise.resolve())
+        let show = vi.spyOn(Noty, 'show').mockImplementation(()=>{})
+
+        vi.useFakeTimers()
+
+        Storage.clear(true)
+
+        expect(clearTable).toHaveBeenCalledWith('storage')
+
+        await vi.advanceTimersByTimeAsync(2999)
+        expect(reload).not.toHaveBeenCalled()
+
+        await vi.advanceTimersByTimeAsync(2)
+        expect(reload).toHaveBeenCalledTimes(1)
+        expect(show).not.toHaveBeenCalledWith('settings_clear_cache_fail')
+
+        clearTable.mockRestore()
+        show.mockRestore()
+        reload.mockRestore()
+        vi.useRealTimers()
+    })
+
+    test('full clear: two failed attempts warn and still reload', async ()=>{
+        await start()
+
+        let reload = vi.spyOn(window.location, 'reload')
+        let calls = 0
+        let clearTable = vi.spyOn(Cache, 'clearTable').mockImplementation(()=>{
+            calls++
+
+            return Promise.reject(new Error('closed'))
+        })
+        let show = vi.spyOn(Noty, 'show').mockImplementation(()=>{})
+
+        vi.useFakeTimers()
+
+        Storage.clear(true)
+        await vi.advanceTimersByTimeAsync(12000)
+
+        expect(calls).toBe(2)
+        expect(show).toHaveBeenCalledWith('settings_clear_cache_fail')
+        expect(reload).toHaveBeenCalledTimes(1)
+
+        clearTable.mockRestore()
+        show.mockRestore()
+        reload.mockRestore()
+        vi.useRealTimers()
+    })
+
+    test('full clear: hanging clearTable reloads on the 10s safety timer', async ()=>{
+        await start()
+
+        let reload = vi.spyOn(window.location, 'reload')
+        let clearTable = vi.spyOn(Cache, 'clearTable').mockImplementation(()=>new Promise(()=>{}))
+        let show = vi.spyOn(Noty, 'show').mockImplementation(()=>{})
+
+        vi.useFakeTimers()
+
+        Storage.clear(true)
+
+        await vi.advanceTimersByTimeAsync(9999)
+        expect(reload).not.toHaveBeenCalled()
+
+        await vi.advanceTimersByTimeAsync(2)
+        expect(reload).toHaveBeenCalledTimes(1)
+
+        clearTable.mockRestore()
+        show.mockRestore()
+        reload.mockRestore()
+        vi.useRealTimers()
     })
 })
 

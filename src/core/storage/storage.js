@@ -460,9 +460,48 @@ function clear(full){
         committedRevisions = {}
         early = {}
 
-        Cache.clearTable('storage').catch(e=>{
-            console.log('Storage', 'Cache error:', e.message, e.stack, e)
-        })
+        // внешнее ревью 2027-01: reload ждёт зачистки резерва — слепой 3-сек таймер при отказе
+        // IDB воскресал данные из строк (LS уже вычищен, зеркало null -> резерв становится основным)
+        let reloaded = false
+        let reload = ()=>{
+            if(reloaded) return
+
+            reloaded = true
+
+            window.location.reload()
+        }
+
+        // shortcut: страховка 10s при незавершающемся clearTable делает reload по-старому и может
+        // вернуть данные с зависших WebView; апгрейд — персистентный флаг очистки
+        let safety = setTimeout(reload, 10000)
+        let attempts = 0
+
+        let try_clear = ()=>{
+            attempts++
+
+            Cache.clearTable('storage').then(()=>{
+                clearTimeout(safety)
+
+                setTimeout(reload, 3000)
+            },(e)=>{
+                console.log('Storage', 'Cache error:', e.message, e.stack, e)
+
+                if(attempts < 2){
+                    try_clear()
+
+                    return
+                }
+
+                clearTimeout(safety)
+
+                // reload всё равно: иначе UI вечно висит на «очищенных» настройках; предупреждаем, что кеш зачищен не полностью
+                Noty.show(Lang.translate('settings_clear_cache_fail'))
+
+                setTimeout(reload, 3000)
+            })
+        }
+
+        try_clear()
     } 
     else{
         Noty.show(Lang.translate('settings_clear_cache_only'))
@@ -491,11 +530,11 @@ function clear(full){
 
             if(reserved(a)) removeReserve(a)
         })
-    }
 
-    setTimeout(()=>{
-        window.location.reload()
-    },3000)
+        setTimeout(()=>{
+            window.location.reload()
+        },3000)
+    }
 }
 
 /**
