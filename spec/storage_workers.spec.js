@@ -10,7 +10,30 @@ vi.mock('../src/core/storage/storage', ()=>{
         get,
         value: (name)=>h.store[name] || '',
         erase: (name)=>{ delete h.store[name] },
-        cache: (name, max, empty)=>get(name, JSON.stringify(empty)),
+        // как реальный cache() (storage.js:370): при длине > limit подрезает и перезаписывает локальное значение
+        cache: (name, max, empty)=>{
+            let result = get(name, JSON.stringify(empty))
+            let set_it = ()=>{
+                h.store[name] = JSON.stringify(result)
+
+                if(h.follow.change) h.follow.change({name, value: result})
+            }
+
+            if(result && !Array.isArray(result) && typeof result == 'object'){
+                let keys = Object.keys(result)
+
+                if(keys.length > max){
+                    keys.slice(0, keys.length - max).forEach(k=>delete result[k])
+                    set_it()
+                }
+            }
+            else if(Array.isArray(result) && result.length > max){
+                result = result.slice(result.length - max)
+                set_it()
+            }
+
+            return result
+        },
         set: (name, value, nolisten)=>{
             h.store[name] = JSON.stringify(value)
 
@@ -313,6 +336,29 @@ test('resync после переполнения очереди: весь спи
     vi.advanceTimersByTime(5000)
 
     expect(added()).toEqual(['1', '2', '3'])
+})
+
+// Внешнее ревью 2027-01: resync читал снимок через cache(), а тот при длине > limit
+// подрезал и перезаписывал локальный список (set внутри) — пользователь терял хвост данных
+test('resync: поле длиннее limit — локальное значение не подрезано и set по нему не дёргается', ()=>{
+    start([])
+    h.answer([])
+
+    ;['1', '2', '3'].forEach(mark)
+
+    worker.limit = 2
+    h.sent = []
+
+    let set = vi.spyOn(Storage, 'set')
+
+    h.bus.worker_storage({type: 'resync', name: 'view', profile: 1})
+    vi.advanceTimersByTime(5000)
+
+    expect(view()).toEqual(['1', '2', '3'])
+    expect(set.mock.calls.filter(c=>c[0] == 'view')).toEqual([])
+    expect(added()).toEqual(['1', '2', '3'])
+
+    set.mockRestore()
 })
 
 // Внешнее ревью 2027-01: переполнение cloud-очеречи помечает то же поле при каждом успешном

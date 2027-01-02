@@ -154,7 +154,8 @@ class WorkerArray{
 
                 this.data = Arrays.clone(this.empty)
 
-                this.save(Storage.cache(this.field, this.limit, Arrays.clone(this.empty)))
+                // снимок только для отправки: cache() при длине > limit подрезал и перезаписывал локальный список (storage.js:370)
+                this.save(Arrays.clone(Storage.get(this.field, JSON.stringify(this.empty))))
             }
         })
 
