@@ -100,3 +100,17 @@ jobs:
           cache-to: type=gha,version=2,scope=lampa-metrics,mode=max,timeout=2m,ignore-error=true
           provenance: true
           sbom: true
+
+      # docker/metadata-action type=sha даёт sha-<7 от head-коммита — тот же способ вычисления.
+      - name: Resolve sha tag for scan
+        run: echo "SCAN_IMAGE_REF=$REGISTRY/$IMAGE_NAME:sha-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+
+      # Gate for tagged releases later; warn-only while base-image baseline is dirty.
+      - name: Scan published runtime image (trivy, CRITICAL)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.SCAN_IMAGE_REF }}
+          severity: CRITICAL
+          exit-code: '0'

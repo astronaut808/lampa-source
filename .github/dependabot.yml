@@ -1,0 +1,34 @@
+version: 2
+
+# Отдельный registries-блок не нужен: базовые образы в ghcr.io публичные,
+# токен для публичных баз dependabot-у не требуется.
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      # production minor+patch — одним PR; dev-зависимости и majors — отдельными.
+      prod-minor:
+        dependency-type: production
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore(deps)
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore(deps)

@@ -1,19 +1,38 @@
 name: CI
 
+# Единый PR-пайплайн: frontend-гейты → сборка образа в превью-тег → e2e строго
+# против этого же sha-тега (то, что проверяется, = то, что публикуется).
+# push на custom/main: только frontend (публикация образов — в publish-ghcr.yml).
+
 on:
-  push:
   pull_request:
+    branches:
+      - custom/main
+    types:
+      - opened
+      - synchronize
+      - reopened
+  push:
+    branches:
+      - custom/main
+  workflow_dispatch: {}
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+  METRICS_IMAGE_NAME: ${{ github.repository }}-metrics
 
 jobs:
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -41,18 +60,190 @@ jobs:
           test -s build/web/app.js
           test -s build/web/custom/build-info.json
 
-  container:
+      - name: Check runtime-config shell syntax
+        run: sh -n deploy/40-runtime-config.sh
+
+      # Бандл собирается ES5 через babel preset-env без browserslist — шаг ловит
+      # случайный откат конфигурации (ES6-синтаксис в app.js ломает старые TV).
+      # 7.2.1 = последний 7.x (7.2.5 в реестре нет).
+      - name: Verify bundle is ES5
+        run: npx --yes es-check@7.2.1 es5 build/web/app.js
+
+      # Политика старта (AGENTS.md «Нельзя»): движок YouTube удалён намеренно
+      # (коммит 12edd9a7), чёрный список плагинов и modification.js возвращать
+      # запрещено — их присутствие в бандле значит откат чистки старта.
+      - name: Verify startup policy in bundle
+        run: "! grep -qE 'youtube\\.com/iframe_api|onYouTubeIframeAPIReady|plugins_black_list\\.json|plugins/modification\\.js' build/web/app.js"
+
+      - name: Check bundle size budget
+        run: |
+          size=$(wc -c < build/web/app.js)
+          echo "app.js: $size bytes (budget < 2300000)"
+          test "$size" -lt 2300000
+          echo "gzip: $(gzip -c build/web/app.js | wc -c) bytes"
+
+  # Сборка образов только для PR и ручных запусков: push на custom/main
+  # публикует отдельный workflow publish-ghcr.yml (latest/теги).
+  image:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     needs: frontend
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - name: Checkout
+      # Default PR checkout is the synthetic merge commit; check out the real
+      # head so build-info (BUILD_REVISION) and tags match the pushed commit.
+      # Same-repo PRs only: for fork PRs the head sha is absent from the base
+      # repo and GITHUB_TOKEN cannot push packages to the owner's namespace —
+      # a fork-safe variant would need a separate token/artifact story.
+      - name: Checkout PR head
         uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - name: Build image
-        run: docker build --target runtime --build-arg BUILD_REVISION="${GITHUB_SHA}" -t astronaut-lampa:ci .
+      # To restore ARM64, uncomment QEMU and replace platforms in BOTH builds
+      # with the commented multi-platform value below.
+      # - name: Set up QEMU
+      #   uses: docker/setup-qemu-action@v4
+      #   with:
+      #     platforms: arm64
 
-      - name: Build metrics image
-        run: docker build --target metrics -t astronaut-lampa-metrics:ci .
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Short head sha computed directly — metadata-action would resolve the
+      # merge ref, not the head commit we built from.
+      - name: Resolve short head SHA
+        env:
+          GITHUB_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: echo "PR_SHA7=$(git rev-parse --short=7 "${GITHUB_HEAD_SHA}")" >> "$GITHUB_ENV"
+
+      # sha-<7> — неизменяемый тег, вход для e2e-джоба; алиас pr-<N>
+      # перезаписывается при каждом push в PR (только pull_request события).
+      - name: Resolve image tags
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          RUNTIME_TAGS="$REGISTRY/$IMAGE_NAME:sha-$PR_SHA7"
+          METRICS_TAGS="$REGISTRY/$METRICS_IMAGE_NAME:sha-$PR_SHA7"
+          if [ "$GITHUB_EVENT_NAME" = 'pull_request' ]; then
+            RUNTIME_TAGS="$RUNTIME_TAGS,$REGISTRY/$IMAGE_NAME:pr-$PR_NUMBER"
+            METRICS_TAGS="$METRICS_TAGS,$REGISTRY/$METRICS_IMAGE_NAME:pr-$PR_NUMBER"
+          fi
+          echo "RUNTIME_TAGS=$RUNTIME_TAGS" >> "$GITHUB_ENV"
+          echo "METRICS_TAGS=$METRICS_TAGS" >> "$GITHUB_ENV"
+
+      - name: Build and push preview image
+        uses: docker/build-push-action@v7
+        timeout-minutes: 15
+        with:
+          context: .
+          target: runtime
+          push: true
+          platforms: linux/amd64
+          # platforms: linux/amd64,linux/arm64
+          tags: ${{ env.RUNTIME_TAGS }}
+          build-args: BUILD_REVISION=${{ github.event.pull_request.head.sha || github.sha }}
+          cache-from: type=gha,version=2,scope=lampa-runtime,timeout=2m
+          cache-to: type=gha,version=2,scope=lampa-runtime,mode=max,timeout=2m,ignore-error=true
+          # Disposable preview builds — attestations add no value here.
+          provenance: false
+          sbom: false
+
+      - name: Build and push preview metrics image
+        uses: docker/build-push-action@v7
+        timeout-minutes: 10
+        with:
+          context: .
+          target: metrics
+          push: true
+          platforms: linux/amd64
+          # platforms: linux/amd64,linux/arm64
+          tags: ${{ env.METRICS_TAGS }}
+          cache-from: type=gha,version=2,scope=lampa-metrics,timeout=2m
+          cache-to: type=gha,version=2,scope=lampa-metrics,mode=max,timeout=2m,ignore-error=true
+          provenance: false
+          sbom: false
+
+      # No cleanup job: preview tags expire via GHCR retention policy on the
+      # package owner's side.
+      - name: Write usage summary
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          {
+            echo "## Preview-образы PR #${PR_NUMBER:-manual}"
+            echo
+            echo '```dotenv'
+            echo "# основной образ"
+            echo "LAMPA_IMAGE=$REGISTRY/$IMAGE_NAME"
+            echo "LAMPA_TAG=sha-$PR_SHA7"
+            echo '```'
+            echo
+            echo '```dotenv'
+            echo "# metrics collector"
+            echo "LAMPA_IMAGE=$REGISTRY/$METRICS_IMAGE_NAME"
+            echo "LAMPA_TAG=sha-$PR_SHA7"
+            echo '```'
+            echo
+            echo "Алиас \`pr-${PR_NUMBER:-N}\` перезаписывается при каждом push в PR."
+            echo
+            echo "Превью-теги живут до истечения GHCR retention-политики пакета (cleanup-джоба нет)."
+            echo "Публикация — только для PR из той же репозитории (fork-PR образ не пушат)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # e2e против того же sha-тега, который собран job image: проверяем собранный
+  # образ, а не пересобранный из репозитория.
+  e2e:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    needs: [frontend, image]
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      # @playwright/test нужен из node_modules для npm run test:browser.
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Тот же способ вычисления, что и в job image — e2e тянет ровно его тег.
+      - name: Resolve short head SHA
+        env:
+          GITHUB_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: echo "PR_SHA7=$(git rev-parse --short=7 "${GITHUB_HEAD_SHA}")" >> "$GITHUB_ENV"
+
+      - name: Pull preview images
+        run: |
+          docker pull "$REGISTRY/$IMAGE_NAME:sha-$PR_SHA7"
+          docker pull "$REGISTRY/$METRICS_IMAGE_NAME:sha-$PR_SHA7"
 
       - name: Create test network
         run: docker network create astronaut-lampa-ci
@@ -63,7 +254,7 @@ jobs:
           --name metrics
           --network astronaut-lampa-ci
           -e SYNTHETIC_MONITORING_ENABLED=false
-          astronaut-lampa-metrics:ci
+          "$REGISTRY/$METRICS_IMAGE_NAME:sha-$PR_SHA7"
 
       - name: Start container
         run: >-
@@ -76,7 +267,7 @@ jobs:
           --tmpfs /var/cache/nginx:size=16m,mode=0755,uid=101,gid=101
           --security-opt no-new-privileges:true
           --cap-drop ALL
-          astronaut-lampa:ci
+          "$REGISTRY/$IMAGE_NAME:sha-$PR_SHA7"
 
       - name: Smoke test
         run: |
@@ -97,16 +288,14 @@ jobs:
             --data '{"schema_version":1,"totals":{"ui_visible_ms":1234}}'
           curl -fsS http://127.0.0.1:18090/metrics | grep '1234'
 
-      - name: Set up browser test runtime
-        uses: actions/setup-node@v5
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
         with:
-          node-version-file: .nvmrc
-          cache: npm
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
-      - name: Install browser tests
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium webkit
+      - name: Set up browser test runtime
+        run: npx playwright install --with-deps chromium webkit
 
       - name: Browser compatibility checks
         run: npm run test:browser
@@ -129,3 +318,36 @@ jobs:
           docker stop astronaut-lampa-ci || true
           docker stop metrics || true
           docker network rm astronaut-lampa-ci || true
+
+  # Warn-only сканеры: не блокируют PR до разбора baseline.
+  # Promote to blocking after baseline — убрать continue-on-error (job и шаги).
+  security:
+    runs-on: ubuntu-latest
+    needs: []
+    continue-on-error: true
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Semgrep (default ruleset + локальные политики)
+        continue-on-error: true
+        run: >-
+          docker run --rm
+          -v "$PWD:/src"
+          semgrep/semgrep:latest
+          semgrep scan --error
+          --config p/default
+          --config /src/.semgrep/lampa.yml
+          .
+
+      - name: Trivy filesystem scan (vuln,secret,misconfig)
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: '.'
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: '0'
+          ignore-devdeps: true
