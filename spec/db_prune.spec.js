@@ -55,9 +55,19 @@ function fakeDB(rows, stats){
                     stats.deletes.push(key)
                     delete table[key]
                 },
+
+                put(record){
+                    stats.puts++
+                    table[record.key] = record
+                },
             }
 
-            return {objectStore: ()=>store}
+            let txn = {objectStore: ()=>store}
+
+            // rewriteData ждёт transaction.oncomplete — подсветим его микротаской
+            Promise.resolve().then(()=>txn.oncomplete && txn.oncomplete())
+
+            return txn
         },
     }
 
@@ -110,8 +120,41 @@ describe('indexeddb prune', ()=>{
         expect(Object.keys(rows.other).sort()).toEqual(['account_bookmarks_1', 'request_fresh', 'request_no_time'].sort())
     })
 
-    it('без правил prune таблица курсором не трогает вообще', async ()=>{
-        const {stats} = await opened(undefined)
+    it('rewriteData, пришедшая во время курсора, переживает prune', async ()=>{
+        let rows  = {other: seed()}
+        let stats = {transactions: 0, cursors: 0, deletes: [], puts: 0}
+        let {request, db} = fakeDB(rows, stats)
+
+        const DB = loadBrowserModule('src/utils/db.js', {
+            Subscribe,
+            console: {log: vi.fn()},
+            Promise,
+            Date,
+            window: {indexedDB: {open: ()=>request}},
+        })
+
+        let instance = new DB('cache', ['other'], 7, [{store: 'other', prefix: 'request_', days: 30}])
+
+        let ready = instance.openDatabase()
+
+        request.onsuccess({target: {result: db}})     // скан стартовал, снапшот ключей снят
+
+        // конкурентная запись в ту же таблицу до того, как микротаски курсора отработали
+        let written = instance.rewriteData('other', 'request_late', 'v')
+
+        await ready
+        await written.catch(()=>{})
+
+        for(let i = 0; i < 10; i++) await Promise.resolve()
+
+        // реальный IDB сериализует readwrite-транзакции по таблице: опоздавшая строка
+        // не видна курсору prune, не удаляется и компмитится как обычно
+        expect(stats.deletes).toEqual(['request_old'])
+        expect(rows.other.request_late.value).toBe('v')
+        expect(stats.puts).toBe(1)
+    })
+
+    it('без правил prune таблица курсором не трогает вообще', async ()=>{        const {stats} = await opened(undefined)
 
         expect(stats.transactions).toBe(0)
         expect(stats.cursors).toBe(0)

@@ -197,6 +197,8 @@ test('отказ сервера: повтора нет, вызвавший уз�
 test('переполнение очереди: после успешной отправки поле уходит целиком, потерянным хвостом не ограничиваемся', ()=>{
     h.reply = (call, success, error)=>error({status: 0}) // сети нет
 
+    Cloud.save(1, {id: 'k', name: 'v2', value: {a: 1}})  // не-массивное поле с id — уйдёт из очереди первым
+
     for(let i = 0; i < 600; i++) mark('x' + i)
 
     wait(1000)
@@ -208,5 +210,7 @@ test('переполнение очереди: после успешной от�
     Cloud.flush()
     wait(1000)
 
-    expect(h.events.some(a=>a.name == 'worker_storage' && a.data.type == 'resync' && a.data.name == 'v' && a.data.profile == 1)).toBe(true)
+    let resynced = h.events.filter(a=>a.name == 'worker_storage' && a.data.type == 'resync').map(a=>[a.data.name, a.data.profile])
+
+    expect(resynced).toEqual(expect.arrayContaining([['v', 1], ['v2', 1]])) // id-поле маркеруется одинаково
 })

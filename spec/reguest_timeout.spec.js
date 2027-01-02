@@ -8,6 +8,7 @@ import Arrays from '../src/utils/arrays'
 // Раньше каждый запрос сбрасывал его обратно в 30000 — короткий лимит действовал ровно один раз.
 function harness(extra = {}){
     let timeouts = []
+    let posts = []
 
     const Request = loadBrowserModule('src/utils/reguest.js', {
         Subscribe,
@@ -23,7 +24,7 @@ function harness(extra = {}){
         Hosts: {parse: ()=>null, pick: ()=>null, replace: (u)=>u, fail: ()=>{}, success: ()=>{}},
         Cache: {getData: ()=>Promise.resolve(null), rewriteData: ()=>Promise.resolve()},
         Utils: {protocol: ()=>'http://'},
-        $: {ajax: (data)=>timeouts.push(data.timeout)},
+        $: {ajax: (data)=>{ timeouts.push(data.timeout); posts.push(data.data) }},
         window: {location: {protocol: 'https:'}},
         Lampa: {Listener: {send: ()=>{}, follow: ()=>{}}},
         console: {log: vi.fn(), error: vi.fn()},
@@ -32,7 +33,7 @@ function harness(extra = {}){
         ...extra,
     })
 
-    return {Request, timeouts}
+    return {Request, timeouts, posts}
 }
 
 describe('reguest timeout', ()=>{
@@ -84,5 +85,21 @@ describe('reguest timeout', ()=>{
         net.native('http://a/2', ()=>{})
 
         expect(timeouts).toEqual([2000, 2000])
+    })
+
+    // репрезентативный вид конвертированного call-site (torserver.js /viewed, 4117a2f2):
+    // одного достаточно — все конверсии (app + plugins) читают одну строку reguest
+    // `params.timeout || need.timeout`; плагины юнит-харнеса не имеют вовсе.
+    it('конвертированный site: timeout и тело доезжают до ajax, голый запрос после — на дефолте', ()=>{
+        const {Request, timeouts, posts} = harness()
+
+        let net = new Request()
+
+        net.silent('http://t/viewed', ()=>{}, ()=>{}, {action: 'get'}, {timeout: 5000})
+        net.silent('http://t/torrents', ()=>{}, ()=>{})
+
+        expect(timeouts).toEqual([5000, 30000])
+        expect(posts[0]).toEqual({action: 'get'})
+        expect(posts[1]).toBe(undefined)
     })
 })
